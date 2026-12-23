@@ -3,7 +3,7 @@ const { app, BrowserWindow, ipcMain, dialog, shell, clipboard, nativeImage, Menu
 const path = require('path');
 const fs = require('fs');
 
-const OPENABLE = /\.(icut|png|jpe?g|jfif|gif|bmp|webp|ico|svg|avif|tiff?)$/i;
+const OPENABLE = /\.(icut|png|jpe?g|jfif|gif|bmp|webp|ico|svg|avif|tiff?|psd)$/i;
 let win = null;
 let allowClose = false;
 let pendingFiles = [];
@@ -123,6 +123,14 @@ ipcMain.handle('clip:write', async (_e, png) => {
   await clipboard.write([new ClipboardItem({ 'image/png': new Blob([buf], { type: 'image/png' }) })]);
   return true;
 });
+
+/* Kopie do odzyskania po awarii */
+const recDir = () => path.join(app.getPath('userData'), 'recovery');
+const recFile = id => path.join(recDir(), String(id).replace(/[^a-z0-9]/gi, '') + '.icut');
+ipcMain.handle('rec:write', async (_e, id, name, data) => { await fs.promises.mkdir(recDir(), { recursive: true }); await fs.promises.writeFile(recFile(id), Buffer.from(data)); await fs.promises.writeFile(recFile(id) + '.name', String(name)); });
+ipcMain.handle('rec:clear', async (_e, id) => { if (!id) return; await fs.promises.rm(recFile(id), { force: true }); await fs.promises.rm(recFile(id) + '.name', { force: true }); });
+ipcMain.handle('rec:list', async () => { try { const f = (await fs.promises.readdir(recDir())).filter(x => x.endsWith('.icut')); return await Promise.all(f.map(async x => ({ id: x.slice(0, -5), name: await fs.promises.readFile(path.join(recDir(), x + '.name'), 'utf8').catch(() => 'Dokument'), data: await fs.promises.readFile(path.join(recDir(), x)) }))); } catch { return []; } });
+ipcMain.on('win:fullscreen', (_e, on) => { if (win) win.setFullScreen(!!on); });
 
 ipcMain.handle('app:initial-files', () => { const f = pendingFiles; pendingFiles = []; return f; });
 ipcMain.handle('app:version', () => app.getVersion());

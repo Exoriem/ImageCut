@@ -13,24 +13,28 @@
     <aside id="toolbar">
       <div id="tools"></div>
       <div class="colors">
-        <div class="swatches">
-          <button id="bg-swatch" class="swatch bg" title="Kolor tła"></button>
-          <button id="fg-swatch" class="swatch fg" title="Kolor pierwszoplanowy"></button>
-        </div>
         <div class="color-btns">
-          <button id="color-reset" class="mini" title="Kolory domyślne (D)"></button>
-          <button id="color-swap" class="mini" title="Zamień kolory (X)"></button>
+          <button id="color-reset" class="mini" title="Domyślne kolory pierwszego planu i tła (D)"></button>
+          <button id="color-swap" class="mini" title="Przełącz kolory pierwszego planu i tła (X)"></button>
         </div>
-        <input type="color" id="fg-input" class="hidden-input">
-        <input type="color" id="bg-input" class="hidden-input">
+        <div class="swatches">
+          <button id="bg-swatch" class="swatch bg" title="Ustaw kolor tła"></button>
+          <button id="fg-swatch" class="swatch fg" title="Ustaw kolor pierwszego planu"></button>
+        </div>
       </div>
+      <button id="btn-quick" class="tool" title="Edytuj w trybie szybkiej maski (Q)"></button>
+      <button id="btn-screen" class="tool" title="Zmień tryb ekranu (F)"></button>
     </aside>
 
     <section id="center">
       <div id="tabs"></div>
       <div id="viewport">
         <canvas id="view"></canvas>
+        <canvas id="ruler-h" class="ruler"></canvas>
+        <canvas id="ruler-v" class="ruler"></canvas>
+        <div id="ruler-c"></div>
         <div id="welcome">
+          <button class="btn small" id="w-back">← <span></span></button>
           <div class="welcome-box">
             <div class="welcome-head"><span class="logo big"></span><div><h1>ImageCut</h1><p>Szybki edytor obrazów z warstwami</p></div></div>
             <div class="welcome-actions">
@@ -38,7 +42,7 @@
               <button class="wbtn" id="w-open"><span class="ico" data-i="folder"></span><b>Otwórz plik</b><small>Ctrl+O</small></button>
               <button class="wbtn" id="w-clip"><span class="ico" data-i="clipboard"></span><b>Ze schowka</b><small>Ctrl+Alt+V</small></button>
             </div>
-            <div class="drop-hint">…lub przeciągnij tu zdjęcia (PNG, JPG, WEBP, GIF, BMP, TIFF, SVG, ICO, AVIF) albo projekt <b>.icut</b></div>
+            <div class="drop-hint">…lub przeciągnij tu zdjęcia (PNG, JPG, WEBP, GIF, BMP, TIFF, SVG, ICO, AVIF), plik <b>PSD</b> albo projekt <b>.icut</b></div>
             <div id="recent-wrap">
               <div class="section-title">Ostatnio otwierane</div>
               <div id="recent-list"></div>
@@ -47,52 +51,37 @@
         </div>
       </div>
       <footer id="statusbar">
+        <input id="zoom-input" type="text" title="Powiększenie">
+        <span id="status-doc"></span>
         <span id="status-tool" class="grow"></span>
         <span id="status-sel"></span>
         <span id="status-pos"></span>
-        <span id="status-doc"></span>
-        <span class="zoom-box"><input id="zoom-input" type="text" title="Powiększenie"><button id="zoom-fit" class="mini-btn" title="Dopasuj (Ctrl+0)">Dopasuj</button></span>
       </footer>
     </section>
 
-    <aside id="panels">
-      <div class="panel" id="color-panel">
-        <div class="panel-title">Kolor <input id="color-hex" type="text" maxlength="7" spellcheck="false" title="Kolor pierwszoplanowy (HEX)"></div>
-        <div id="palette"></div>
-      </div>
-      <div class="panel grow" id="layers-panel">
-        <div class="panel-title">Warstwy <span class="muted small drop-layer">upuść tu obraz = nowa warstwa</span></div>
-        <div class="layer-props">
-          <select id="layer-blend" title="Tryb mieszania"></select>
-          <div id="layer-opacity-slot"></div>
-        </div>
-        <div id="layer-list"></div>
-        <div class="layer-buttons">
-          <button id="btn-layer-add" data-icon="plus" title="Nowa warstwa (Ctrl+Shift+N)"></button>
-          <button id="btn-layer-dup" data-icon="dup" title="Duplikuj (Ctrl+J)"></button>
-          <button id="btn-layer-merge" data-icon="merge" title="Scal w dół (Ctrl+E)"></button>
-          <button id="btn-layer-up" data-icon="up" title="Przenieś wyżej (Ctrl+])"></button>
-          <button id="btn-layer-down" data-icon="down" title="Przenieś niżej (Ctrl+[)"></button>
-          <button id="btn-layer-del" data-icon="trash" title="Usuń warstwę"></button>
-        </div>
-      </div>
-      <div class="panel" id="history-panel">
-        <div class="panel-title">Historia</div>
-        <div id="history-list"></div>
-      </div>
-    </aside>
+    <div id="popout" class="hidden"></div>
+    <aside id="strip"></aside>
+    <aside id="panels"></aside>
   </div>
 
   <div id="modal-root"></div>
   <div id="toasts"></div>
   <div id="busy"><div class="spinner"></div><span>Przetwarzanie…</span></div>
-  <div id="drop-overlay"><div>Upuść, aby otworzyć<small>Upuść na panel warstw (lub z Shift), aby dodać jako warstwę</small></div></div>
+  <div id="drop-overlay"><div>Upuść, aby otworzyć<small>Upuść na otwarty dokument z Shift lub na panel warstw, aby umieścić jako warstwę</small></div></div>
 
   <script src="js/util.js"></script>
   <script src="js/core.js"></script>
-  <script src="js/tools.js"></script>
+  <script src="js/fx.js"></script>
+  <script src="js/adjust.js"></script>
   <script src="js/filters.js"></script>
+  <script src="js/vector.js"></script>
+  <script src="js/ops.js"></script>
+  <script src="js/brush.js"></script>
+  <script src="js/tools.js"></script>
+  <script src="js/psd.js"></script>
   <script src="js/io.js"></script>
+  <script src="js/panels.js"></script>
+  <script src="js/menus.js"></script>
   <script src="js/ui.js"></script>
 </body>
 </html>

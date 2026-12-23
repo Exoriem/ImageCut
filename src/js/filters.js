@@ -1,371 +1,193 @@
 'use strict';
-/* ===== Korekty, filtry, Camera Raw, operacje na obrazie ===== */
+/* ===== Filtry, Skraplanie, Camera Raw ===== */
 
-/* Uniwersalne okno korekty z podglądem na żywo na płótnie */
-function adjustmentDialog({ title, params, process, width = 420, extra }) {
-  const d = App.cur;
-  const L = editableLayer();
-  if (!L) return;
-  commitTool();
-  const orig = getData(L.canvas);
-  const before = cloneCanvas(L.canvas);
-  const out = new ImageData(orig.width, orig.height);
-  const maskData = d.sel ? getData(d.sel) : null;
-  const cache = {};
-  const values = {};
-  params.forEach(p => { values[p.key] = p.value; });
-  let pending = false;
-  const previewBox = h('input', { type: 'checkbox', checked: true });
-  const run = () => {
-    out.data.set(orig.data);
-    process(orig, out, values, cache);
-    if (maskData) blendByMask(orig, out, maskData);
-    putData(L.canvas, out);
-  };
-  const preview = () => {
-    if (pending) return;
-    pending = true;
-    requestAnimationFrame(() => {
-      pending = false;
-      if (previewBox.checked) run(); else putData(L.canvas, orig);
-      markDirty(d);
-    });
-  };
-  previewBox.addEventListener('change', preview);
-  const controls = params.map(p => {
-    if (p.type === 'check') {
-      const c = h('input', { type: 'checkbox', checked: p.value, onchange: () => { values[p.key] = c.checked; preview(); } });
-      return h('label', { class: 'opt-check' }, c, p.label);
-    }
-    if (p.type === 'select') {
-      const s = h('select', { onchange: () => { values[p.key] = s.value; preview(); } }, p.options.map(([v, l]) => h('option', { value: v }, l)));
-      s.value = p.value;
-      return field(p.label, s);
-    }
-    const s = slider({ label: p.label, min: p.min, max: p.max, step: p.step || 1, value: p.value, unit: p.unit || '', onInput: v => { values[p.key] = v; preview(); } });
-    p._el = s;
-    return s;
-  });
-  const resetBtn = h('button', { class: 'btn small', onclick: () => { params.forEach(p => { if (p._el) { p._el.reset(); values[p.key] = p.value; } }); preview(); } }, 'Resetuj');
-  openModal({
-    title, width, className: 'side-modal',
-    content: h('div', { class: 'form' }, extra || null, controls, h('div', { class: 'row between' }, h('label', { class: 'opt-check' }, previewBox, 'Podgląd'), resetBtn)),
-    buttons: [{ label: 'Anuluj' }, { label: 'Zastosuj', primary: true }],
-    onClose: ok => {
-      if (ok) {
-        run();
-        pushPixelHistory(d, L, before, title);
-      } else {
-        putData(L.canvas, orig);
-        markDirty(d);
-      }
-    },
-  });
-  preview();
-}
-
-/* Natychmiastowa operacja na pikselach (z uwzględnieniem zaznaczenia) */
-function instantPixel(name, process) {
-  const d = App.cur;
-  const L = editableLayer();
-  if (!L) return;
-  commitTool();
-  const orig = getData(L.canvas);
-  const out = new ImageData(new Uint8ClampedArray(orig.data), orig.width, orig.height);
-  process(orig, out);
-  if (d.sel) blendByMask(orig, out, getData(d.sel));
-  pixelAction(name, L, () => { putData(L.canvas, out); });
-}
-
-function applyLUT(src, dst, lut, lutG, lutB) {
-  const s = src.data, o = dst.data;
-  lutG = lutG || lut; lutB = lutB || lut;
-  for (let i = 0; i < s.length; i += 4) { o[i] = lut[s[i]]; o[i + 1] = lutG[s[i + 1]]; o[i + 2] = lutB[s[i + 2]]; o[i + 3] = s[i + 3]; }
-}
-
-/* ---- Korekty ---- */
-const Adjust = {
-  brightnessContrast() {
-    adjustmentDialog({
-      title: 'Jasność / Kontrast',
-      params: [{ key: 'b', label: 'Jasność', min: -150, max: 150, value: 0 }, { key: 'c', label: 'Kontrast', min: -100, max: 100, value: 0 }],
-      process(src, dst, v) {
-        const c = v.c * 1.275;
-        const f = (259 * (c + 255)) / (255 * (259 - c));
-        const lut = new Uint8ClampedArray(256);
-        for (let i = 0; i < 256; i++) lut[i] = f * (i - 128) + 128 + v.b;
-        applyLUT(src, dst, lut);
-      },
-    });
-  },
-  hueSaturation() {
-    adjustmentDialog({
-      title: 'Barwa / Nasycenie',
-      params: [
-        { key: 'h', label: 'Barwa', min: -180, max: 180, value: 0, unit: '°' },
-        { key: 's', label: 'Nasycenie', min: -100, max: 100, value: 0 },
-        { key: 'l', label: 'Jasność', min: -100, max: 100, value: 0 },
-        { key: 'col', label: 'Koloryzuj', type: 'check', value: false },
-      ],
-      process(src, dst, v) {
-        const s = src.data, o = dst.data;
-        const hs = v.h / 360, sf = v.s / 100, lf = v.l / 100;
-        for (let i = 0; i < s.length; i += 4) {
-          let [hh, ss, ll] = rgbToHsl(s[i], s[i + 1], s[i + 2]);
-          if (v.col) { hh = ((v.h + 360) % 360) / 360; ss = clamp(0.5 + sf * 0.5, 0, 1); }
-          else { hh = (hh + hs + 1) % 1; ss = clamp(sf > 0 ? ss + (1 - ss) * sf * ss * 1.2 + ss * sf * 0.4 : ss * (1 + sf), 0, 1); }
-          ll = lf > 0 ? ll + (1 - ll) * lf : ll * (1 + lf);
-          const [r, g, b] = hslToRgb(hh, ss, ll);
-          o[i] = r; o[i + 1] = g; o[i + 2] = b; o[i + 3] = s[i + 3];
-        }
-      },
-    });
-  },
-  levels() {
-    adjustmentDialog({
-      title: 'Poziomy',
-      params: [
-        { key: 'ib', label: 'Wejście: czerń', min: 0, max: 253, value: 0 },
-        { key: 'g', label: 'Gamma', min: 0.1, max: 5, step: 0.01, value: 1 },
-        { key: 'iw', label: 'Wejście: biel', min: 2, max: 255, value: 255 },
-        { key: 'ob', label: 'Wyjście: czerń', min: 0, max: 255, value: 0 },
-        { key: 'ow', label: 'Wyjście: biel', min: 0, max: 255, value: 255 },
-      ],
-      process(src, dst, v) {
-        const lut = new Uint8ClampedArray(256);
-        const iw = Math.max(v.iw, v.ib + 1);
-        for (let i = 0; i < 256; i++) {
-          let x = clamp((i - v.ib) / (iw - v.ib), 0, 1);
-          x = Math.pow(x, 1 / v.g);
-          lut[i] = v.ob + x * (v.ow - v.ob);
-        }
-        applyLUT(src, dst, lut);
-      },
-    });
-  },
-  curves() {
-    // Prosta krzywa tonalna: cienie / półcienie / światła
-    adjustmentDialog({
-      title: 'Krzywe (tonalne)',
-      params: [
-        { key: 'sh', label: 'Cienie (25%)', min: -60, max: 60, value: 0 },
-        { key: 'mid', label: 'Półcienie (50%)', min: -60, max: 60, value: 0 },
-        { key: 'hi', label: 'Światła (75%)', min: -60, max: 60, value: 0 },
-        { key: 'ch', label: 'Kanał', type: 'select', value: 'rgb', options: [['rgb', 'RGB'], ['r', 'Czerwony'], ['g', 'Zielony'], ['b', 'Niebieski']] },
-      ],
-      process(src, dst, v) {
-        const xs = [0, 64, 128, 192, 255], ys = [0, 64 + v.sh, 128 + v.mid, 192 + v.hi, 255];
-        const lut = new Uint8ClampedArray(256);
-        const n = xs.length, m = new Array(n).fill(0), dd = [];
-        for (let i = 0; i < n - 1; i++) dd.push((ys[i + 1] - ys[i]) / (xs[i + 1] - xs[i]));
-        m[0] = dd[0]; m[n - 1] = dd[n - 2];
-        for (let i = 1; i < n - 1; i++) m[i] = dd[i - 1] * dd[i] <= 0 ? 0 : (dd[i - 1] + dd[i]) / 2;
-        for (let x = 0; x < 256; x++) {
-          let k = 0; while (k < n - 2 && x > xs[k + 1]) k++;
-          const hh = xs[k + 1] - xs[k], t = (x - xs[k]) / hh, t2 = t * t, t3 = t2 * t;
-          lut[x] = (2 * t3 - 3 * t2 + 1) * ys[k] + (t3 - 2 * t2 + t) * hh * m[k] + (-2 * t3 + 3 * t2) * ys[k + 1] + (t3 - t2) * hh * m[k + 1];
-        }
-        const id = new Uint8ClampedArray(256).map((_, i) => i);
-        applyLUT(src, dst, v.ch === 'rgb' || v.ch === 'r' ? lut : id, v.ch === 'rgb' || v.ch === 'g' ? lut : id, v.ch === 'rgb' || v.ch === 'b' ? lut : id);
-      },
-    });
-  },
-  colorBalance() {
-    adjustmentDialog({
-      title: 'Balans kolorów',
-      params: [
-        { key: 'r', label: 'Cyjan ↔ Czerwony', min: -100, max: 100, value: 0 },
-        { key: 'g', label: 'Magenta ↔ Zielony', min: -100, max: 100, value: 0 },
-        { key: 'b', label: 'Żółty ↔ Niebieski', min: -100, max: 100, value: 0 },
-        { key: 'lum', label: 'Zachowaj jasność', type: 'check', value: true },
-      ],
-      process(src, dst, v) {
-        const s = src.data, o = dst.data;
-        for (let i = 0; i < s.length; i += 4) {
-          let r = s[i] + v.r * 0.6, g = s[i + 1] + v.g * 0.6, b = s[i + 2] + v.b * 0.6;
-          if (v.lum) {
-            const l0 = 0.299 * s[i] + 0.587 * s[i + 1] + 0.114 * s[i + 2];
-            const l1 = 0.299 * r + 0.587 * g + 0.114 * b;
-            const dl = l0 - l1; r += dl; g += dl; b += dl;
-          }
-          o[i] = r; o[i + 1] = g; o[i + 2] = b; o[i + 3] = s[i + 3];
-        }
-      },
-    });
-  },
-  vibrance() {
-    adjustmentDialog({
-      title: 'Jaskrawość',
-      params: [{ key: 'v', label: 'Jaskrawość', min: -100, max: 100, value: 0 }, { key: 's', label: 'Nasycenie', min: -100, max: 100, value: 0 }],
-      process(src, dst, v) {
-        const s = src.data, o = dst.data;
-        for (let i = 0; i < s.length; i += 4) {
-          const r = s[i], g = s[i + 1], b = s[i + 2];
-          const mx = Math.max(r, g, b), mn = Math.min(r, g, b), sat = (mx - mn) / 255;
-          const l = 0.299 * r + 0.587 * g + 0.114 * b;
-          const k = 1 + v.s / 100 + (v.v / 100) * (1 - sat) * 1.5;
-          o[i] = l + (r - l) * k; o[i + 1] = l + (g - l) * k; o[i + 2] = l + (b - l) * k; o[i + 3] = s[i + 3];
-        }
-      },
-    });
-  },
-  threshold() {
-    adjustmentDialog({
-      title: 'Próg', params: [{ key: 't', label: 'Poziom progu', min: 1, max: 255, value: 128 }],
-      process(src, dst, v) {
-        const s = src.data, o = dst.data;
-        for (let i = 0; i < s.length; i += 4) { const l = 0.299 * s[i] + 0.587 * s[i + 1] + 0.114 * s[i + 2]; const x = l >= v.t ? 255 : 0; o[i] = o[i + 1] = o[i + 2] = x; o[i + 3] = s[i + 3]; }
-      },
-    });
-  },
-  posterize() {
-    adjustmentDialog({
-      title: 'Posteryzacja', params: [{ key: 'n', label: 'Poziomy', min: 2, max: 32, value: 6 }],
-      process(src, dst, v) {
-        const lut = new Uint8ClampedArray(256), n = v.n - 1;
-        for (let i = 0; i < 256; i++) lut[i] = Math.round(Math.round((i / 255) * n) / n * 255);
-        applyLUT(src, dst, lut);
-      },
-    });
-  },
-  invert() {
-    instantPixel('Odwrócenie kolorów', (s, d) => { const a = s.data, o = d.data; for (let i = 0; i < a.length; i += 4) { o[i] = 255 - a[i]; o[i + 1] = 255 - a[i + 1]; o[i + 2] = 255 - a[i + 2]; } });
-  },
-  desaturate() {
-    instantPixel('Desaturacja', (s, d) => { const a = s.data, o = d.data; for (let i = 0; i < a.length; i += 4) { const l = 0.2126 * a[i] + 0.7152 * a[i + 1] + 0.0722 * a[i + 2]; o[i] = o[i + 1] = o[i + 2] = l; } });
-  },
-  sepia() {
-    instantPixel('Sepia', (s, d) => {
-      const a = s.data, o = d.data;
-      for (let i = 0; i < a.length; i += 4) {
-        const r = a[i], g = a[i + 1], b = a[i + 2];
-        o[i] = 0.393 * r + 0.769 * g + 0.189 * b; o[i + 1] = 0.349 * r + 0.686 * g + 0.168 * b; o[i + 2] = 0.272 * r + 0.534 * g + 0.131 * b;
-      }
-    });
-  },
-  autoContrast() {
-    instantPixel('Autokontrast', (s, d) => {
-      const a = s.data, o = d.data;
-      const hist = new Uint32Array(256);
-      let n = 0;
-      for (let i = 0; i < a.length; i += 4) { if (a[i + 3] < 8) continue; hist[(0.299 * a[i] + 0.587 * a[i + 1] + 0.114 * a[i + 2]) | 0]++; n++; }
-      if (!n) return;
-      const cut = n * 0.005;
-      let lo = 0, hi = 255, acc = 0;
-      while (lo < 255 && (acc += hist[lo]) < cut) lo++;
-      acc = 0;
-      while (hi > 0 && (acc += hist[hi]) < cut) hi--;
-      if (hi <= lo) return;
-      const lut = new Uint8ClampedArray(256);
-      for (let i = 0; i < 256; i++) lut[i] = ((i - lo) / (hi - lo)) * 255;
-      for (let i = 0; i < a.length; i += 4) { o[i] = lut[a[i]]; o[i + 1] = lut[a[i + 1]]; o[i + 2] = lut[a[i + 2]]; }
-    });
-  },
-};
-
-/* ---- Filtry ---- */
 function blurCanvasData(src, radius, cache) {
-  if (!cache.srcCanvas) cache.srcCanvas = dataToCanvas(src);
-  const t = temp('blurTmp', src.width, src.height);
-  const g = t.getContext('2d');
-  g.filter = `blur(${radius}px)`;
-  g.drawImage(cache.srcCanvas, 0, 0);
-  g.filter = 'none';
-  return g.getImageData(0, 0, src.width, src.height);
+  if (radius <= 0) return src;
+  const W = src.width, H = src.height, pad = Math.ceil(Math.min(radius * 2.5, 300));
+  // powielone krawędzie, aby rozmycie nie przyciemniało brzegów
+  if (!cache.pad || cache.padN < pad || cache.src !== src) {
+    const s = dataToCanvas(src), b = newCanvas(W + pad * 2, H + pad * 2), g = b.getContext('2d');
+    g.imageSmoothingEnabled = false;
+    g.drawImage(s, 0, 0, 1, H, 0, pad, pad, H); g.drawImage(s, W - 1, 0, 1, H, W + pad, pad, pad, H);
+    g.drawImage(s, 0, 0, W, 1, pad, 0, W, pad); g.drawImage(s, 0, H - 1, W, 1, pad, H + pad, W, pad);
+    [[0, 0, 0, 0], [W - 1, 0, W + pad, 0], [0, H - 1, 0, H + pad], [W - 1, H - 1, W + pad, H + pad]].forEach(([a, c, x, y]) => g.drawImage(s, a, c, 1, 1, x, y, pad, pad));
+    g.drawImage(s, pad, pad); cache.pad = b; cache.padN = pad; cache.src = src;
+  }
+  const t = newCanvas(W, H), g = t.getContext('2d'); g.filter = `blur(${radius}px)`; g.drawImage(cache.pad, -cache.padN, -cache.padN); g.filter = 'none';
+  return getData(t);
 }
-function isOpaque(img) { const a = img.data; for (let i = 3; i < a.length; i += 4) if (a[i] < 255) return false; return true; }
-function convolve(src, dst, k, div = 1, bias = 0) {
-  const W = src.width, H = src.height, s = src.data, o = dst.data;
+function convolve(src, dst, k, n, div, bias) {
+  const W = src.width, H = src.height, s = src.data, o = dst.data, m = n >> 1;
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-    let r = 0, g = 0, b = 0, ki = 0;
-    for (let ky = -1; ky <= 1; ky++) for (let kx = -1; kx <= 1; kx++, ki++) {
-      const xx = clamp(x + kx, 0, W - 1), yy = clamp(y + ky, 0, H - 1), j = (yy * W + xx) * 4, w = k[ki];
-      r += s[j] * w; g += s[j + 1] * w; b += s[j + 2] * w;
-    }
-    const i = (y * W + x) * 4;
-    o[i] = r / div + bias; o[i + 1] = g / div + bias; o[i + 2] = b / div + bias; o[i + 3] = s[i + 3];
+    let r = 0, g = 0, b = 0, q = 0;
+    for (let ky = -m; ky <= m; ky++) { const yy = clamp(y + ky, 0, H - 1) * W; for (let kx = -m; kx <= m; kx++, q++) { const w = k[q]; if (!w) continue; const j = (yy + clamp(x + kx, 0, W - 1)) * 4; r += s[j] * w; g += s[j + 1] * w; b += s[j + 2] * w; } }
+    const i = (y * W + x) * 4; o[i] = r / div + bias; o[i + 1] = g / div + bias; o[i + 2] = b / div + bias; o[i + 3] = s[i + 3];
   }
 }
-const Filters = {
-  gaussian() {
-    adjustmentDialog({
-      title: 'Rozmycie gaussowskie', params: [{ key: 'r', label: 'Promień', min: 0, max: 100, step: 0.1, value: 4, unit: 'px' }],
-      process(src, dst, v, cache) {
-        if (v.r <= 0) return;
-        if (cache.opaque === undefined) cache.opaque = isOpaque(src);
-        const b = blurCanvasData(src, v.r, cache);
-        dst.data.set(b.data);
-        if (cache.opaque) for (let i = 3; i < dst.data.length; i += 4) dst.data[i] = 255;
-      },
-    });
-  },
-  unsharp() {
-    adjustmentDialog({
-      title: 'Wyostrzanie (maska wyostrzająca)',
-      params: [
-        { key: 'a', label: 'Ilość', min: 0, max: 500, value: 100, unit: '%' },
-        { key: 'r', label: 'Promień', min: 0.1, max: 50, step: 0.1, value: 1.5, unit: 'px' },
-        { key: 't', label: 'Próg', min: 0, max: 255, value: 2 },
-      ],
-      process(src, dst, v, cache) {
-        const b = blurCanvasData(src, v.r, cache).data, s = src.data, o = dst.data, a = v.a / 100;
-        for (let i = 0; i < s.length; i += 4) {
-          for (let c = 0; c < 3; c++) { const diff = s[i + c] - b[i + c]; o[i + c] = Math.abs(diff) >= v.t ? s[i + c] + diff * a : s[i + c]; }
-          o[i + 3] = s[i + 3];
-        }
-      },
-    });
-  },
-  noise() {
-    adjustmentDialog({
-      title: 'Dodaj szum',
-      params: [{ key: 'a', label: 'Ilość', min: 0, max: 100, value: 12, unit: '%' }, { key: 'm', label: 'Monochromatyczny', type: 'check', value: true }],
-      process(src, dst, v) {
-        const s = src.data, o = dst.data, amt = v.a * 2.55;
-        let seed = 1234567;
-        const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff - 0.5; };
-        for (let i = 0; i < s.length; i += 4) {
-          if (v.m) { const n = rnd() * amt; o[i] = s[i] + n; o[i + 1] = s[i + 1] + n; o[i + 2] = s[i + 2] + n; }
-          else { o[i] = s[i] + rnd() * amt; o[i + 1] = s[i + 1] + rnd() * amt; o[i + 2] = s[i + 2] + rnd() * amt; }
-          o[i + 3] = s[i + 3];
-        }
-      },
-    });
-  },
-  pixelate() {
-    adjustmentDialog({
-      title: 'Pikselizacja', params: [{ key: 's', label: 'Rozmiar komórki', min: 2, max: 200, value: 10, unit: 'px' }],
-      process(src, dst, v, cache) {
-        if (!cache.srcCanvas) cache.srcCanvas = dataToCanvas(src);
-        const W = src.width, H = src.height, sw = Math.max(1, Math.ceil(W / v.s)), sh = Math.max(1, Math.ceil(H / v.s));
-        const small = temp('pixSmall', sw, sh); small.getContext('2d').drawImage(cache.srcCanvas, 0, 0, sw, sh);
-        const t = temp('pixBig', W, H); const g = t.getContext('2d'); g.imageSmoothingEnabled = false;
-        g.drawImage(small, 0, 0, sw * v.s, sh * v.s);
-        dst.data.set(g.getImageData(0, 0, W, H).data);
-      },
-    });
-  },
-  emboss() { instantPixel('Płaskorzeźba', (s, d) => convolve(s, d, [-2, -1, 0, -1, 1, 1, 0, 1, 2], 1, 0)); },
-  edges() { instantPixel('Wykrywanie krawędzi', (s, d) => convolve(s, d, [-1, -1, -1, -1, 8, -1, -1, -1, -1], 1, 0)); },
-  sharpenQuick() { instantPixel('Wyostrz', (s, d) => convolve(s, d, [0, -1, 0, -1, 5, -1, 0, -1, 0], 1, 0)); },
-  motionBlur() {
-    adjustmentDialog({
-      title: 'Rozmycie ruchu',
-      params: [{ key: 'd', label: 'Odległość', min: 1, max: 150, value: 20, unit: 'px' }, { key: 'a', label: 'Kąt', min: -180, max: 180, value: 0, unit: '°' }],
-      process(src, dst, v, cache) {
-        if (!cache.srcCanvas) cache.srcCanvas = dataToCanvas(src);
-        const W = src.width, H = src.height, t = temp('mb', W, H), g = t.getContext('2d');
-        const n = Math.min(48, Math.max(4, Math.round(v.d / 2))), rad = v.a * Math.PI / 180;
-        for (let i = 0; i < n; i++) {
-          const k = i / (n - 1) - 0.5;
-          g.globalAlpha = 1 / (i + 1);
-          g.drawImage(cache.srcCanvas, Math.cos(rad) * v.d * k, Math.sin(rad) * v.d * k);
-        }
-        dst.data.set(g.getImageData(0, 0, W, H).data);
-      },
-    });
-  },
+function boxBlur(src, dst, r, times = 1) { // rozmycie pudełkowe z alfą premnożoną, O(n)
+  const W = src.width, H = src.height, n = W * H; let a = new Float32Array(n * 4), b = new Float32Array(n * 4);
+  for (let i = 0; i < n * 4; i += 4) { const k = src.data[i + 3] / 255; a[i] = src.data[i] * k; a[i + 1] = src.data[i + 1] * k; a[i + 2] = src.data[i + 2] * k; a[i + 3] = src.data[i + 3]; }
+  const pass = (A, B, len, lines, st, ls) => { const w = 1 / (2 * r + 1); for (let l = 0; l < lines; l++) for (let c = 0; c < 4; c++) { const o = l * ls + c; let s = A[o] * (r + 1); for (let i = 1; i <= r; i++) s += A[o + Math.min(len - 1, i) * st]; for (let i = 0; i < len; i++) { B[o + i * st] = s * w; s += A[o + Math.min(len - 1, i + r + 1) * st] - A[o + Math.max(0, i - r) * st]; } } };
+  for (let t = 0; t < times; t++) { pass(a, b, W, H, 4, W * 4); pass(b, a, H, W, W * 4, 4); }
+  for (let i = 0; i < n * 4; i += 4) { const k = a[i + 3] / 255 || 1; dst.data[i] = a[i] / k; dst.data[i + 1] = a[i + 1] / k; dst.data[i + 2] = a[i + 2] / k; dst.data[i + 3] = a[i + 3]; }
+}
+/* Odwzorowanie geometryczne: fn(x,y) → [u,v] w źródle */
+function remap(src, dst, fn, wrap) {
+  const W = src.width, H = src.height;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { let [u, v] = fn(x, y); if (wrap) { u = ((u % W) + W) % W; v = ((v % H) + H) % H; } sampleBilinear(src.data, W, H, u, v, dst.data, (y * W + x) * 4, true); }
+}
+function median(src, dst, r, thr) { // histogram przesuwany (Huang)
+  const W = src.width, H = src.height, s = src.data, o = dst.data, half = ((2 * r + 1) * (2 * r + 1)) >> 1;
+  for (let c = 0; c < 3; c++) for (let y = 0; y < H; y++) {
+    const hs = new Uint16Array(256); let med = 0, lt = 0;
+    for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) hs[s[(clamp(y + dy, 0, H - 1) * W + clamp(dx, 0, W - 1)) * 4 + c]]++;
+    while (lt + hs[med] <= half) lt += hs[med++];
+    for (let x = 0; x < W; x++) {
+      const i = (y * W + x) * 4 + c; o[i] = thr && Math.abs(s[i] - med) <= thr ? s[i] : med;
+      if (x === W - 1) break;
+      for (let dy = -r; dy <= r; dy++) { const yy = clamp(y + dy, 0, H - 1) * W, a = s[(yy + clamp(x - r, 0, W - 1)) * 4 + c], b = s[(yy + clamp(x + r + 1, 0, W - 1)) * 4 + c]; hs[a]--; if (a < med) lt--; hs[b]++; if (b < med) lt++; }
+      while (lt > half) lt -= hs[--med]; while (lt + hs[med] <= half) lt += hs[med++];
+    }
+  }
+}
+function minmax(src, dst, r, max) { // erozja/dylatacja kwadratem, rozdzielnie
+  const W = src.width, H = src.height, f = max ? Math.max : Math.min; const t = new Uint8ClampedArray(src.data.length);
+  const pass = (A, B, len, lines, st, ls) => { for (let l = 0; l < lines; l++) for (let c = 0; c < 4; c++) { const o = l * ls + c, q = []; let hd = 0; for (let i = -r; i < len; i++) { const j = i + r; if (j < len) { const v = A[o + j * st]; while (q.length > hd && (max ? A[o + q[q.length - 1] * st] <= v : A[o + q[q.length - 1] * st] >= v)) q.pop(); q.push(j); } while (q[hd] < i - r) hd++; if (i >= 0) B[o + i * st] = A[o + q[hd] * st]; } } };
+  pass(src.data, t, W, H, 4, W * 4); pass(t, dst.data, H, W, W * 4, 4); void f;
+}
+function bilateral(src, dst, r, t) {
+  const W = src.width, H = src.height, s = src.data, o = dst.data, st = Math.max(1, Math.round(r / 5));
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const i = (y * W + x) * 4; let wr = 0, wg = 0, wb = 0, R = 0, G = 0, B = 0;
+    for (let dy = -r; dy <= r; dy += st) { const yy = clamp(y + dy, 0, H - 1) * W; for (let dx = -r; dx <= r; dx += st) { const j = (yy + clamp(x + dx, 0, W - 1)) * 4; let w = 1 - Math.abs(s[j] - s[i]) / (2.5 * t); if (w > 0) { R += s[j] * w; wr += w; } w = 1 - Math.abs(s[j + 1] - s[i + 1]) / (2.5 * t); if (w > 0) { G += s[j + 1] * w; wg += w; } w = 1 - Math.abs(s[j + 2] - s[i + 2]) / (2.5 * t); if (w > 0) { B += s[j + 2] * w; wb += w; } } }
+    o[i] = wr ? R / wr : s[i]; o[i + 1] = wg ? G / wg : s[i + 1]; o[i + 2] = wb ? B / wb : s[i + 2]; o[i + 3] = s[i + 3];
+  }
+}
+const mkRnd = seed => () => { seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+function clouds(W, H, seed) {
+  const rnd = mkRnd(seed), G = 256, tab = Float32Array.from({ length: G * G }, rnd), out = new Float32Array(W * H), sm = t => t * t * (3 - 2 * t); let amp = 0.5, f = 4 / Math.max(W, H);
+  for (let o = 0; o < 8; o++) { for (let y = 0; y < H; y++) { const v = y * f + o * 17, y0 = v | 0, ty = sm(v - y0), a = (y0 & 255) * G, b = ((y0 + 1) & 255) * G; for (let x = 0; x < W; x++) { const u = x * f + o * 31, x0 = u | 0, tx = sm(u - x0), p = x0 & 255, q = (x0 + 1) & 255; out[y * W + x] += amp * ((tab[a + p] * (1 - tx) + tab[a + q] * tx) * (1 - ty) + (tab[b + p] * (1 - tx) + tab[b + q] * tx) * ty); } } amp *= 0.55; f *= 2; }
+  return out.map(v => clamp((v - 0.3) * 1.75, 0, 1));
+}
+function cells(src, dst, size, bg) { // krystalizacja / puentylizm
+  const W = src.width, H = src.height, gw = Math.ceil(W / size) + 2, gh = Math.ceil(H / size) + 2, rnd = mkRnd(99), px = [], py = [], col = [];
+  for (let y = 0; y < gh; y++) for (let x = 0; x < gw; x++) { const a = (x - 1 + rnd()) * size, b = (y - 1 + rnd()) * size, i = (clamp(b | 0, 0, H - 1) * W + clamp(a | 0, 0, W - 1)) * 4; px.push(a); py.push(b); col.push(i); }
+  const s = src.data, o = dst.data;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const gx = (x / size | 0) + 1, gy = (y / size | 0) + 1; let m = 1e9, k = 0; for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) { const j = clamp(gy + a, 0, gh - 1) * gw + clamp(gx + b, 0, gw - 1), dd = (px[j] - x) ** 2 + (py[j] - y) ** 2; if (dd < m) { m = dd; k = j; } } const i = (y * W + x) * 4, c = col[k]; if (bg && m > size * size * 0.2) { o[i] = bg.r; o[i + 1] = bg.g; o[i + 2] = bg.b; } else { o[i] = s[c]; o[i + 1] = s[c + 1]; o[i + 2] = s[c + 2]; } o[i + 3] = bg ? s[i + 3] : s[c + 3]; }
+}
+const polar = (W, H) => ({ cx: W / 2, cy: H / 2, R: Math.min(W, H) / 2 });
+const edgesOf = (s, d, inv) => { const W = s.width, H = s.height, a = s.data, o = d.data; for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const i = (y * W + x) * 4, l = x ? -4 : 0, r = x < W - 1 ? 4 : 0, u = y ? -W * 4 : 0, b = y < H - 1 ? W * 4 : 0; for (let c = 0; c < 3; c++) { const q = i + c, gx = a[q + r] - a[q + l], gy = a[q + b] - a[q + u], v = Math.hypot(gx, gy) * 1.6; o[q] = inv ? 255 - v : v; } o[i + 3] = a[i + 3]; } };
+
+/* fl: nazwa, params, process(src,dst,v,cx); bez params = natychmiast */
+const FILTERS = {
+  average: ['Uśrednij', [], (s, d) => { let r = 0, g = 0, b = 0, n = 0; const D = App.cur.sel ? getData(App.cur.sel).data : null; for (let i = 0; i < s.data.length; i += 4) { const w = s.data[i + 3] * (D ? D[i + 3] / 255 : 1); r += s.data[i] * w; g += s.data[i + 1] * w; b += s.data[i + 2] * w; n += w; } for (let i = 0; i < s.data.length; i += 4) { d.data[i] = r / n; d.data[i + 1] = g / n; d.data[i + 2] = b / n; } }],
+  blur: ['Rozmycie', [], (s, d) => boxBlur(s, d, 1)], blurMore: ['Rozmycie silniejsze', [], (s, d) => boxBlur(s, d, 1, 3)],
+  box: ['Rozmycie pudełkowe', [N('r', 'Promień', 1, 500, 10, 1, 'px')], (s, d, v) => boxBlur(s, d, v.r | 0)],
+  gaussian: ['Rozmycie gaussowskie', [N('r', 'Promień', 0.1, 250, 4, 0.1, 'px')], (s, d, v, c) => d.data.set(blurCanvasData(s, v.r, c.cache).data)],
+  motion: ['Poruszenie', [N('a', 'Kąt', -90, 90, 0, 1, '°'), N('l', 'Odległość', 1, 500, 20, 1, 'px')], (s, d, v) => { const W = s.width, H = s.height, a = v.a * Math.PI / 180, n = Math.min(80, Math.max(2, v.l | 0)), dx = Math.cos(a) * v.l / n, dy = -Math.sin(a) * v.l / n; for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { let r = 0, g = 0, b = 0, q = 0; for (let k = -n / 2; k <= n / 2; k++) { const i = (clamp(Math.round(y + dy * k), 0, H - 1) * W + clamp(Math.round(x + dx * k), 0, W - 1)) * 4, w = s.data[i + 3]; r += s.data[i] * w; g += s.data[i + 1] * w; b += s.data[i + 2] * w; q += w; } const o = (y * W + x) * 4; if (q) { d.data[o] = r / q; d.data[o + 1] = g / q; d.data[o + 2] = b / q; } d.data[o + 3] = q / (Math.floor(n / 2) * 2 + 1); } }, 1],
+  radial: ['Rozmycie promieniste', [N('n', 'Wartość', 1, 100, 10), { key: 'm', type: 'select', label: 'Metoda', value: 'spin', options: [['spin', 'Obrót'], ['zoom', 'Powiększenie']] }], (s, d, v) => { const W = s.width, H = s.height, cx = W / 2, cy = H / 2, S = 24; for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { let r = 0, g = 0, b = 0, a = 0; const dx = x - cx, dy = y - cy; for (let k = 0; k < S; k++) { const t = (k / (S - 1) - 0.5) * v.n / 100; let u, w; if (v.m === 'spin') { const q = t * 0.8, c = Math.cos(q), z = Math.sin(q); u = cx + dx * c - dy * z; w = cy + dx * z + dy * c; } else { const q = 1 + t; u = cx + dx * q; w = cy + dy * q; } const i = (clamp(Math.round(w), 0, H - 1) * W + clamp(Math.round(u), 0, W - 1)) * 4; r += s.data[i]; g += s.data[i + 1]; b += s.data[i + 2]; a += s.data[i + 3]; } const o = (y * W + x) * 4; d.data[o] = r / S; d.data[o + 1] = g / S; d.data[o + 2] = b / S; d.data[o + 3] = a / S; } }, 1],
+  surface: ['Rozmycie powierzchniowe', [N('r', 'Promień', 1, 50, 8, 1, 'px'), N('t', 'Próg', 2, 255, 25)], (s, d, v) => bilateral(s, d, v.r | 0, v.t), 1],
+  tilt: ['Tilt-Shift', [N('y', 'Położenie ostrości', 0, 100, 50, 1, '%'), N('w', 'Szerokość ostrości', 0, 100, 20, 1, '%'), N('f', 'Przejście', 1, 100, 25, 1, '%'), N('r', 'Rozmycie', 1, 60, 12, 1, 'px')], (s, d, v, c) => { const B = blurCanvasData(s, v.r, c.cache).data, B2 = blurCanvasData(s, v.r / 3, c.cache).data, W = s.width, H = s.height; for (let y = 0; y < H; y++) { const t = clamp((Math.abs(y / H * 100 - v.y) - v.w / 2) / v.f, 0, 1); for (let i = y * W * 4; i < (y + 1) * W * 4; i++) d.data[i] = t < 0.5 ? s.data[i] + (B2[i] - s.data[i]) * t * 2 : B2[i] + (B[i] - B2[i]) * (t * 2 - 1); } }],
+  pinch: ['Ściśnięcie', [N('a', 'Wartość', -100, 100, 50, 1, '%')], (s, d, v) => { const { cx, cy } = polar(s.width, s.height); remap(s, d, (x, y) => { const dx = (x - cx) / cx, dy = (y - cy) / cy, r = Math.hypot(dx, dy); if (r >= 1 || !r) return [x, y]; const k = Math.pow(Math.sin(Math.PI / 2 * r), -v.a / 100); return [cx + dx * k * cx, cy + dy * k * cy]; }); }],
+  polar: ['Współrzędne biegunowe', [{ key: 'm', type: 'select', label: 'Tryb', value: 'to', options: [['to', 'Prostokątne na biegunowe'], ['from', 'Biegunowe na prostokątne']] }], (s, d, v) => { const W = s.width, H = s.height, { cx, cy } = polar(W, H); remap(s, d, v.m === 'to' ? (x, y) => { const dx = (x - cx) / cx, dy = (y - cy) / cy; return [((Math.atan2(dx, -dy) / (2 * Math.PI)) + 0.5) * W, Math.hypot(dx, dy) * H]; } : (x, y) => { const a = (x / W - 0.5) * 2 * Math.PI, r = y / H; return [cx + Math.sin(a) * r * cx, cy - Math.cos(a) * r * cy]; }); }],
+  ripple: ['Zmarszczki', [N('a', 'Wartość', -999, 999, 100, 1, '%'), { key: 'z', type: 'select', label: 'Rozmiar', value: '16', options: [['8', 'Mały'], ['16', 'Średni'], ['40', 'Duży']] }], (s, d, v) => { const k = 2 * Math.PI / v.z, a = v.a / 100 * v.z / 6; remap(s, d, (x, y) => [x + Math.sin(y * k + Math.sin(x * k * 0.7)) * a, y + Math.sin(x * k + Math.sin(y * k * 0.7)) * a]); }],
+  spherize: ['Sferyzacja', [N('a', 'Wartość', -100, 100, 100, 1, '%')], (s, d, v) => { const { cx, cy } = polar(s.width, s.height), a = v.a / 100; remap(s, d, (x, y) => { const dx = (x - cx) / cx, dy = (y - cy) / cy, r = Math.hypot(dx, dy); if (r >= 1 || !r) return [x, y]; const q = a > 0 ? Math.asin(r) / (Math.PI / 2) : Math.sin(r * Math.PI / 2), k = 1 + (q / r - 1) * Math.abs(a); return [cx + dx * k * cx, cy + dy * k * cy]; }); }],
+  twirl: ['Wir', [N('a', 'Kąt', -999, 999, 50, 1, '°')], (s, d, v) => { const { cx, cy } = polar(s.width, s.height), a = v.a * Math.PI / 180; remap(s, d, (x, y) => { const dx = (x - cx) / cx, dy = (y - cy) / cy, r = Math.hypot(dx, dy); if (r >= 1) return [x, y]; const t = a * (1 - r) * (1 - r), c = Math.cos(t), z = Math.sin(t); return [cx + (dx * c + dy * z) * cx, cy + (-dx * z + dy * c) * cy]; }); }],
+  wave: ['Fala', [N('l', 'Długość fali', 5, 999, 120, 1, 'px'), N('ax', 'Amplituda pozioma', 0, 300, 10, 1, 'px'), N('ay', 'Amplituda pionowa', 0, 300, 10, 1, 'px'), { key: 't', type: 'select', label: 'Typ', value: 'sin', options: [['sin', 'Sinusoida'], ['tri', 'Trójkąt'], ['sq', 'Kwadrat']] }], (s, d, v) => { const f = q => { const z = Math.sin(q); return v.t === 'sin' ? z : v.t === 'sq' ? Math.sign(z) : Math.asin(z) / (Math.PI / 2); }, k = 2 * Math.PI / v.l; remap(s, d, (x, y) => [x + f(y * k) * v.ax, y + f(x * k) * v.ay]); }],
+  zigzag: ['Zygzak', [N('a', 'Wartość', -100, 100, 15), N('n', 'Grzbiety', 1, 20, 5)], (s, d, v) => { const { cx, cy, R } = polar(s.width, s.height); remap(s, d, (x, y) => { const dx = x - cx, dy = y - cy, r = Math.hypot(dx, dy); if (r >= R || !r) return [x, y]; const q = Math.sin(r / R * v.n * Math.PI * 2) * v.a / 4 * (1 - r / R), k = 1 + q / r; return [cx + dx * k, cy + dy * k]; }); }],
+  noise: ['Dodaj szum', [N('a', 'Wartość', 0.1, 400, 12, 0.1, '%'), { key: 'g', type: 'select', label: 'Rozkład', value: 'u', options: [['u', 'Jednorodny'], ['g', 'Gaussowski']] }, { key: 'm', label: 'Monochromatyczny', type: 'check', value: false }], (s, d, v) => { const q = mkRnd(4242), a = v.a * 1.28, r = v.g === 'g' ? () => (q() + q() + q() + q() - 2) * 1.2 * a : () => (q() * 2 - 1) * a; for (let i = 0; i < s.data.length; i += 4) { const n = r(); d.data[i] = s.data[i] + n; d.data[i + 1] = s.data[i + 1] + (v.m ? n : r()); d.data[i + 2] = s.data[i + 2] + (v.m ? n : r()); } }],
+  despeckle: ['Usuń kurz (Despeckle)', [], (s, d) => median(s, d, 1, 0)],
+  dust: ['Kurz i rysy', [N('r', 'Promień', 1, 40, 2, 1, 'px'), N('t', 'Próg', 0, 255, 10)], (s, d, v) => median(s, d, v.r | 0, v.t), 1],
+  median: ['Mediana', [N('r', 'Promień', 1, 40, 2, 1, 'px')], (s, d, v) => median(s, d, v.r | 0, 0), 1],
+  denoise: ['Redukuj szum', [N('s', 'Siła', 0, 10, 6), N('k', 'Zachowaj detale', 0, 100, 40, 1, '%')], (s, d, v) => { if (!v.s) return; bilateral(s, d, 5, 4 + v.s * 5); const k = v.k / 100 * 0.6; for (let i = 0; i < d.data.length; i++) d.data[i] += (s.data[i] - d.data[i]) * k; }, 1],
+  halftone: ['Kolorowy raster', [N('r', 'Maks. promień', 3, 60, 8, 1, 'px')], (s, d, v) => { const W = s.width, H = s.height, A = [[108, 0], [162, 1], [90, 2]], a = s.data, o = d.data, p = v.r * 1.6; A.forEach(([deg, c]) => { const q = deg * Math.PI / 180, cs = Math.cos(q), sn = Math.sin(q); for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const u = x * cs + y * sn, w = -x * sn + y * cs, cu = (Math.floor(u / p) + 0.5) * p, cw = (Math.floor(w / p) + 0.5) * p, sx = clamp(Math.round(cu * cs - cw * sn), 0, W - 1), sy = clamp(Math.round(cu * sn + cw * cs), 0, H - 1), dk = 1 - a[(sy * W + sx) * 4 + c] / 255, r = Math.sqrt(dk) * p * 0.72; o[(y * W + x) * 4 + c] = 255 * clamp(Math.hypot(u - cu, w - cw) - r + 0.5, 0, 1); } }); }],
+  crystal: ['Krystalizacja', [N('z', 'Rozmiar komórki', 3, 300, 10)], (s, d, v) => cells(s, d, v.z)],
+  fragment: ['Podziel na fragmenty', [], (s, d) => { const W = s.width, H = s.height; for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) for (let c = 0; c < 4; c++) { let q = 0; for (const [a, b] of [[-4, -4], [4, -4], [-4, 4], [4, 4]]) q += s.data[(clamp(y + b, 0, H - 1) * W + clamp(x + a, 0, W - 1)) * 4 + c]; d.data[(y * W + x) * 4 + c] = q / 4; } }],
+  mosaic: ['Mozaika', [N('z', 'Rozmiar komórki', 2, 200, 10, 1, ' kw.')], (s, d, v) => { const W = s.width, H = s.height, z = v.z | 0; for (let y = 0; y < H; y += z) for (let x = 0; x < W; x += z) { let r = 0, g = 0, b = 0, a = 0, n = 0; const x1 = Math.min(W, x + z), y1 = Math.min(H, y + z); for (let j = y; j < y1; j++) for (let i = x; i < x1; i++) { const k = (j * W + i) * 4, w = s.data[k + 3]; r += s.data[k] * w; g += s.data[k + 1] * w; b += s.data[k + 2] * w; a += w; n++; } for (let j = y; j < y1; j++) for (let i = x; i < x1; i++) { const k = (j * W + i) * 4; if (a) { d.data[k] = r / a; d.data[k + 1] = g / a; d.data[k + 2] = b / a; } d.data[k + 3] = a / n; } } }],
+  pointillize: ['Puentylizm', [N('z', 'Rozmiar komórki', 3, 300, 6)], (s, d, v) => cells(s, d, v.z, hexToRgb(App.bg))],
+  clouds: ['Chmury', [], (s, d) => { const q = clouds(s.width, s.height, Math.random() * 1e9 | 0), a = hexToRgb(App.fg), b = hexToRgb(App.bg); for (let i = 0; i < q.length; i++) { const t = q[i]; d.data[i * 4] = b.r + (a.r - b.r) * t; d.data[i * 4 + 1] = b.g + (a.g - b.g) * t; d.data[i * 4 + 2] = b.b + (a.b - b.b) * t; d.data[i * 4 + 3] = 255; } }],
+  diffClouds: ['Chmury różnicowe', [], (s, d) => { const q = clouds(s.width, s.height, Math.random() * 1e9 | 0), a = hexToRgb(App.fg), b = hexToRgb(App.bg); for (let i = 0; i < q.length; i++) { const t = q[i], k = i * 4; d.data[k] = Math.abs(s.data[k] - (b.r + (a.r - b.r) * t)); d.data[k + 1] = Math.abs(s.data[k + 1] - (b.g + (a.g - b.g) * t)); d.data[k + 2] = Math.abs(s.data[k + 2] - (b.b + (a.b - b.b) * t)); d.data[k + 3] = Math.max(s.data[k + 3], 255); } }],
+  flare: ['Flara obiektywu', [N('x', 'Położenie X', 0, 100, 30, 1, '%'), N('y', 'Położenie Y', 0, 100, 30, 1, '%'), N('b', 'Jasność', 10, 300, 100, 1, '%')], (s, d, v) => { const W = s.width, H = s.height, c = dataToCanvas(s), g = c.getContext('2d'), R = Math.max(W, H), x = W * v.x / 100, y = H * v.y / 100, k = v.b / 100, dx = W / 2 - x, dy = H / 2 - y; g.globalCompositeOperation = 'lighter'; const sp = (px, py, r, col, a, ring) => { const l = g.createRadialGradient(px, py, 0, px, py, r); if (ring) { l.addColorStop(0, `rgba(${col},0)`); l.addColorStop(0.8, `rgba(${col},${Math.min(1, a * k)})`); l.addColorStop(1, `rgba(${col},0)`); } else { l.addColorStop(0, `rgba(${col},${Math.min(1, a * k)})`); l.addColorStop(0.3, `rgba(${col},${Math.min(1, a * k) * 0.35})`); l.addColorStop(1, `rgba(${col},0)`); } g.fillStyle = l; g.fillRect(px - r, py - r, r * 2, r * 2); }; sp(x, y, R * 0.35 * Math.sqrt(k), '255,220,160', 0.9); sp(x, y, R * 0.06, '255,255,255', 1); sp(x, y, R * 0.16, '255,120,60', 0.3, 1); [[0.5, 0.03, '120,255,180'], [0.8, 0.02, '255,200,90'], [1.25, 0.05, '110,140,255'], [1.6, 0.1, '255,110,90'], [2, 0.06, '120,220,255']].forEach(([t, r, col]) => sp(x + dx * t, y + dy * t, R * r, col, 0.22, r > 0.04)); const o = getData(c).data; for (let i = 0; i < o.length; i += 4) { d.data[i] = o[i]; d.data[i + 1] = o[i + 1]; d.data[i + 2] = o[i + 2]; } }],
+  sharpen: ['Wyostrz', [], (s, d) => convolve(s, d, [0, -1, 0, -1, 8, -1, 0, -1, 0], 3, 4, 0)],
+  sharpenMore: ['Wyostrz mocniej', [], (s, d) => convolve(s, d, [0, -1, 0, -1, 5, -1, 0, -1, 0], 3, 1, 0)],
+  unsharp: ['Maska wyostrzająca', [N('a', 'Wartość', 1, 500, 100, 1, '%'), N('r', 'Promień', 0.1, 250, 1.5, 0.1, 'px'), N('t', 'Próg', 0, 255, 0)], (s, d, v, c) => { const b = blurCanvasData(s, v.r, c.cache).data, a = v.a / 100; for (let i = 0; i < b.length; i += 4) for (let k = 0; k < 3; k++) { const q = s.data[i + k] - b[i + k]; d.data[i + k] = Math.abs(q) >= v.t ? s.data[i + k] + q * a : s.data[i + k]; } }],
+  smartSharpen: ['Inteligentne wyostrzanie', [N('a', 'Wartość', 1, 500, 150, 1, '%'), N('r', 'Promień', 0.1, 64, 1.2, 0.1, 'px'), N('n', 'Redukcja szumu', 0, 100, 10, 1, '%')], (s, d, v, c) => { const b = blurCanvasData(s, v.r, c.cache).data, a = v.a / 100, n = v.n / 100 * 20; for (let i = 0; i < b.length; i += 4) { const q = lum3(s.data[i] - b[i], s.data[i + 1] - b[i + 1], s.data[i + 2] - b[i + 2]), w = Math.sign(q) * Math.max(0, Math.abs(q) - n) * a; for (let k = 0; k < 3; k++) d.data[i + k] = s.data[i + k] + clamp(w, -90, 90); } }],
+  diffuse: ['Dyfuzja', [N('r', 'Promień', 1, 20, 2, 1, 'px')], (s, d, v) => { const q = mkRnd(7), W = s.width, H = s.height; for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const i = (clamp(Math.round(y + (q() * 2 - 1) * v.r), 0, H - 1) * W + clamp(Math.round(x + (q() * 2 - 1) * v.r), 0, W - 1)) * 4, o = (y * W + x) * 4; for (let c = 0; c < 4; c++) d.data[o + c] = s.data[i + c]; } }],
+  emboss: ['Płaskorzeźba', [N('a', 'Kąt', -180, 180, 135, 1, '°'), N('hh', 'Wysokość', 1, 30, 3, 1, 'px'), N('k', 'Wartość', 1, 500, 100, 1, '%')], (s, d, v) => { const W = s.width, H = s.height, a = v.a * Math.PI / 180, dx = Math.round(Math.cos(a) * v.hh / 2), dy = Math.round(-Math.sin(a) * v.hh / 2); for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const p = (clamp(y + dy, 0, H - 1) * W + clamp(x + dx, 0, W - 1)) * 4, q = (clamp(y - dy, 0, H - 1) * W + clamp(x - dx, 0, W - 1)) * 4, o = (y * W + x) * 4; for (let c = 0; c < 3; c++) d.data[o + c] = 128 + (s.data[q + c] - s.data[p + c]) * v.k / 100; } }],
+  findEdges: ['Znajdź krawędzie', [], (s, d) => edgesOf(s, d, true)], glowEdges: ['Świecące krawędzie', [], (s, d) => edgesOf(s, d, false)],
+  oil: ['Farba olejna', [N('r', 'Stylizacja', 1, 10, 4)], (s, d, v) => { const W = s.width, H = s.height, r = v.r | 0, a = s.data; for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { let best = 1e12, R = 0, G = 0, B = 0; for (let q = 0; q < 4; q++) { const sx = q & 1 ? 0 : -r, sy = q >> 1 ? 0 : -r; let mr = 0, mg = 0, mb = 0, l2 = 0, l1 = 0, n = 0; for (let j = 0; j <= r; j++) { const yy = clamp(y + sy + j, 0, H - 1) * W; for (let i = 0; i <= r; i++) { const k = (yy + clamp(x + sx + i, 0, W - 1)) * 4, l = lum3(a[k], a[k + 1], a[k + 2]); mr += a[k]; mg += a[k + 1]; mb += a[k + 2]; l1 += l; l2 += l * l; n++; } } const vr = l2 / n - (l1 / n) ** 2; if (vr < best) { best = vr; R = mr / n; G = mg / n; B = mb / n; } } const o = (y * W + x) * 4; d.data[o] = R; d.data[o + 1] = G; d.data[o + 2] = B; } }, 1],
+  solarize: ['Solaryzacja', [], (s, d) => applyLUT(s, d, mkLUT(i => (i < 128 ? i : 255 - i) * 2))],
+  wind: ['Wiatr', [N('l', 'Długość', 2, 100, 25, 1, 'px'), { key: 'dr', type: 'select', label: 'Kierunek', value: 'l', options: [['l', 'Z prawej'], ['r', 'Z lewej']] }], (s, d, v) => { const W = s.width, H = s.height, q = mkRnd(5), dir = v.dr === 'l' ? 1 : -1; for (let y = 0; y < H; y++) { const len = Math.max(1, v.l * q()) | 0; for (let x = 0; x < W; x++) { const o = (y * W + x) * 4; let m = 0; for (let k = 1; k <= len; k += Math.max(1, len >> 3)) { const xx = x + k * dir; if (xx < 0 || xx >= W) break; const i = (y * W + xx) * 4, w = 1 - k / len, l = lum3(s.data[i] - s.data[o], s.data[i + 1] - s.data[o + 1], s.data[i + 2] - s.data[o + 2]) * w; if (l > m) { m = l; for (let c = 0; c < 3; c++) d.data[o + c] = s.data[o + c] + (s.data[i + c] - s.data[o + c]) * w; } } } } }],
+  highpass: ['Górnoprzepustowy', [N('r', 'Promień', 0.1, 250, 10, 0.1, 'px')], (s, d, v, c) => { const b = blurCanvasData(s, v.r, c.cache).data; for (let i = 0; i < b.length; i += 4) for (let k = 0; k < 3; k++) d.data[i + k] = s.data[i + k] - b[i + k] + 128; }],
+  maximum: ['Maksimum', [N('r', 'Promień', 1, 200, 1, 1, 'px')], (s, d, v) => minmax(s, d, v.r | 0, true)], minimum: ['Minimum', [N('r', 'Promień', 1, 200, 1, 1, 'px')], (s, d, v) => minmax(s, d, v.r | 0, false)],
+  offset: ['Przesunięcie', [N('x', 'Poziomo', -4000, 4000, 100, 1, 'px'), N('y', 'Pionowo', -4000, 4000, 100, 1, 'px'), { key: 'wr', type: 'check', label: 'Zawijaj', value: true }], (s, d, v) => { const W = s.width, H = s.height, a = new Uint32Array(s.data.buffer), b = new Uint32Array(d.data.buffer); for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { let u = x - v.x, w = y - v.y; if (v.wr) { u = ((u % W) + W) % W; w = ((w % H) + H) % H; } b[y * W + x] = u < 0 || w < 0 || u >= W || w >= H ? 0 : a[w * W + u]; } }],
+  sepia: ['Sepia', [N('k', 'Siła', 0, 100, 100, 1, '%')], (s, d, v) => { const k = v.k / 100; eachPx(s, d, (r, g, b) => { PX[0] = r + (0.393 * r + 0.769 * g + 0.189 * b - r) * k; PX[1] = g + (0.349 * r + 0.686 * g + 0.168 * b - g) * k; PX[2] = b + (0.272 * r + 0.534 * g + 0.131 * b - b) * k; }); }],
 };
+function runFilter(id) {
+  const [title, params, process, heavy] = FILTERS[id];
+  if (!params.length) { pixelProcess(title, (s, d, c) => process(s, d, {}, c)); App.lastFilter = { title, run: () => runFilter(id) }; }
+  else adjustmentDialog({ title, params, process, heavy: heavy || (App.cur && App.cur.width * App.cur.height > 3e6) });
+}
+function customFilter() {
+  const T = editTarget(); if (!T) return;
+  const ins = Array.from({ length: 25 }, (_, i) => h('input', { type: 'number', value: i === 12 ? 5 : [7, 11, 13, 17].includes(i) ? -1 : 0 })), sc = h('input', { type: 'number', value: 1 }), of = h('input', { type: 'number', value: 0 });
+  openModal({ title: 'Własny filtr', width: 400, content: h('div', { class: 'form' }, h('div', { class: 'matrix' }, ins), h('div', { class: 'row' }, field('Skala', sc), field('Przesunięcie', of))), buttons: [{ label: 'Anuluj' }, { label: 'OK', primary: true, action: () => { const k = ins.map(i => +i.value || 0), run = () => pixelProcess('Własny filtr', (s, d) => convolve(s, d, k, 5, +sc.value || 1, +of.value || 0)); run(); App.lastFilter = { title: 'Własny filtr', run }; } }] });
+}
+function fadeDialog() {
+  const d = App.cur, f = d && d.fade;
+  if (!f || (f.T.L ? !layerById(d, f.T.L.id) || layerById(d, f.T.L.id)[f.T.kind === 'mask' ? 'mask' : 'canvas'] !== f.after : d.quick !== f.after)) { toast('Osłabić można tylko ostatnią operację na pikselach', 'warn'); return; }
+  const mode = blendOptions(h('select')); let o = 100;
+  const make = () => { if (mode.value === 'source-over') return lerpCanvas(f.before, f.after, null, o / 100); const c = cloneCanvas(f.before); blendDraw(c.getContext('2d'), f.after, mode.value, o / 100, { x: 0, y: 0, w: c.width, h: c.height }); return c; };
+  const prev = () => { d.live = { kind: f.T.kind, layerId: f.T.L && f.T.L.id, canvas: make(), mode: 'replace' }; markDirty(d); };
+  mode.addEventListener('change', prev);
+  openModal({ title: 'Osłab: ' + f.name, width: 360, className: 'side-modal', content: h('div', { class: 'form' }, slider({ label: 'Krycie', min: 0, max: 100, value: 100, unit: '%', onInput: v => { o = v; prev(); } }), field('Tryb', mode)), buttons: [{ label: 'Anuluj' }, { label: 'OK', primary: true }], onClose: ok => { d.live = null; if (ok) commitTarget(f.T, 'Osłabienie: ' + f.name, make()); else markDirty(d); } });
+}
+
+/* ===== Skraplanie ===== */
+function openLiquify() {
+  const T = editTarget(); if (!T) return;
+  commitTool();
+  const d = T.d, k = Math.min(1, 1000 / Math.max(d.width, d.height)), W = Math.max(1, Math.round(d.width * k)), H = Math.max(1, Math.round(d.height * k));
+  const sm = newCanvas(W, H); { const g = sm.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(T.canvas, 0, 0, W, H); }
+  const src = getData(sm), out = new ImageData(new Uint8ClampedArray(src.data), W, H), prev = newCanvas(W, H), ov = newCanvas(W, H); prev.className = 'cr-preview'; ov.className = 'cr-preview lq-ov'; putData(prev, src);
+  const DX = new Float32Array(W * H), DY = new Float32Array(W * H), F = new Float32Array(W * H);
+  let mode = 'push', size = 120, power = 50, last = null, cur = null, hold = 0;
+  const redraw = (x0, y0, x1, y1) => { x0 = Math.max(0, x0 | 0); y0 = Math.max(0, y0 | 0); x1 = Math.min(W, Math.ceil(x1)); y1 = Math.min(H, Math.ceil(y1)); if (x1 <= x0 || y1 <= y0) return; for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) { const i = y * W + x; out.data[i * 4 + 3] = 0; sampleBilinear(src.data, W, H, x + DX[i], y + DY[i], out.data, i * 4, true); if (F[i]) { const q = i * 4; out.data[q] += (255 - out.data[q]) * F[i] * 0.5; } } prev.getContext('2d').putImageData(out, 0, 0, x0, y0, x1 - x0, y1 - y0); };
+  const stamp = (p, dx, dy) => {
+    const r = size / 2, x0 = Math.max(0, Math.floor(p.x - r)), x1 = Math.min(W, Math.ceil(p.x + r)), y0 = Math.max(0, Math.floor(p.y - r)), y1 = Math.min(H, Math.ceil(p.y + r)), pw = power / 100, nx = [], ny = [];
+    for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
+      const i = y * W + x, ux = x - p.x, uy = y - p.y, q = 1 - (ux * ux + uy * uy) / (r * r); if (q <= 0) { nx.push(DX[i]); ny.push(DY[i]); continue; }
+      const w = q * q * pw * (1 - F[i]);
+      if (mode === 'freeze' || mode === 'thaw') { F[i] = clamp(F[i] + (mode === 'freeze' ? 1 : -1) * q * pw, 0, 1); nx.push(DX[i]); ny.push(DY[i]); continue; }
+      if (mode === 'undo') { nx.push(DX[i] * (1 - w * 0.3)); ny.push(DY[i] * (1 - w * 0.3)); continue; }
+      let sx, sy; if (mode === 'push') { sx = -dx * w; sy = -dy * w; } else if (mode === 'pinch') { sx = ux * w * 0.08; sy = uy * w * 0.08; } else if (mode === 'bloat') { sx = -ux * w * 0.08; sy = -uy * w * 0.08; } else { const s = mode === 'twirl' ? 0.1 : -0.1; sx = uy * w * s; sy = -ux * w * s; }
+      const a = clamp(Math.round(x + sx), 0, W - 1), b = clamp(Math.round(y + sy), 0, H - 1), j = b * W + a; nx.push(DX[j] + sx); ny.push(DY[j] + sy);
+    }
+    let n = 0; for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) { const i = y * W + x; DX[i] = nx[n]; DY[i] = ny[n++]; }
+    redraw(x0, y0, x1, y1);
+  };
+  const pt = e => { const r = prev.getBoundingClientRect(), s = Math.min(r.width / W, r.height / H); return { x: (e.clientX - r.left - (r.width - W * s) / 2) / s, y: (e.clientY - r.top - (r.height - H * s) / 2) / s }; };
+  const ring = () => { const g = ov.getContext('2d'); g.clearRect(0, 0, W, H); if (!cur) return; g.strokeStyle = '#000'; g.lineWidth = 2.5; g.beginPath(); g.arc(cur.x, cur.y, size / 2, 0, 7); g.stroke(); g.strokeStyle = '#fff'; g.lineWidth = 1; g.stroke(); };
+  ov.addEventListener('pointerdown', e => { ov.setPointerCapture(e.pointerId); last = pt(e); if (mode !== 'push') { stamp(last, 0, 0); hold = setInterval(() => last && stamp(last, 0, 0), 40); } });
+  ov.addEventListener('pointermove', e => { cur = pt(e); if (last) { if (mode === 'push') { const dx = cur.x - last.x, dy = cur.y - last.y, n = Math.max(1, Math.ceil(Math.hypot(dx, dy) / (size / 8))); for (let i = 1; i <= n; i++) stamp({ x: last.x + dx * i / n, y: last.y + dy * i / n }, dx / n, dy / n); } last = cur; } ring(); });
+  const stop = () => { last = null; clearInterval(hold); }; ov.addEventListener('pointerup', stop); ov.addEventListener('pointercancel', stop); ov.addEventListener('pointerleave', () => { cur = null; ring(); });
+  const tools = h('div', { class: 'seg vertical' });
+  [['push', 'Wypaczenie do przodu'], ['undo', 'Rekonstrukcja'], ['twirl', 'Wir w prawo'], ['twirl2', 'Wir w lewo'], ['pinch', 'Ściągnięcie'], ['bloat', 'Wydęcie'], ['freeze', 'Zablokuj maską'], ['thaw', 'Odblokuj maskę']].forEach(([m, l]) => { const b = h('button', { class: m === mode ? 'on' : '', onclick: () => { mode = m; $$('button', tools).forEach(x => x.classList.toggle('on', x === b)); } }, l); tools.append(b); });
+  openModal({
+    title: 'Skraplanie', className: 'modal-cr', content: h('div', { class: 'cr-wrap' }, h('div', { class: 'cr-left lq' }, prev, ov), h('div', { class: 'cr-right' }, tools, slider({ label: 'Rozmiar pędzla', min: 5, max: 600, value: size, onInput: v => { size = v; } }), slider({ label: 'Nacisk', min: 1, max: 100, value: power, onInput: v => { power = v; } }), h('button', { class: 'btn small', onclick: () => { DX.fill(0); DY.fill(0); F.fill(0); redraw(0, 0, W, H); } }, 'Przywróć wszystko'))),
+    buttons: [{ label: 'Anuluj' }, { label: 'OK', primary: true }],
+    onClose: async ok => {
+      stop(); if (!ok || !DX.some(v => v) && !DY.some(v => v)) return;
+      busy(true, 'Skraplanie…'); await nextFrame();
+      try {
+        const S = getData(T.canvas), O = new ImageData(d.width, d.height), DW = d.width, DH = d.height;
+        const lerp = (A, u, v) => { const x0 = clamp(u | 0, 0, W - 1), y0 = clamp(v | 0, 0, H - 1), x1 = Math.min(W - 1, x0 + 1), y1 = Math.min(H - 1, y0 + 1), a = clamp(u - x0, 0, 1), b = clamp(v - y0, 0, 1); return (A[y0 * W + x0] * (1 - a) + A[y0 * W + x1] * a) * (1 - b) + (A[y1 * W + x0] * (1 - a) + A[y1 * W + x1] * a) * b; };
+        for (let y = 0; y < DH; y++) for (let x = 0; x < DW; x++) sampleBilinear(S.data, DW, DH, x + lerp(DX, x * k, y * k) / k, y + lerp(DY, x * k, y * k) / k, O.data, (y * DW + x) * 4, true);
+        if (d.sel) blendByMask(S, O, getData(d.sel)); commitTarget(T, 'Skraplanie', dataToCanvas(O));
+      } finally { busy(false); }
+    },
+  });
+}
 
 /* ===== Camera Raw ===== */
 const CR_PARAMS = [
@@ -491,15 +313,15 @@ function drawHistogram(c, img) {
 
 function openCameraRaw() {
   const d = App.cur;
-  const L = editableLayer();
-  if (!L) return;
+  const T = editTarget();
+  if (!T) return;
   commitTool();
   const P = crDefaults();
   const maxPrev = 1100;
   const scale = Math.min(1, maxPrev / Math.max(d.width, d.height));
   const pw = Math.max(1, Math.round(d.width * scale)), ph = Math.max(1, Math.round(d.height * scale));
   const small = newCanvas(pw, ph);
-  { const g = small.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(L.canvas, 0, 0, pw, ph); }
+  { const g = small.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(T.canvas, 0, 0, pw, ph); }
   const smallData = getData(small);
   const prev = newCanvas(pw, ph);
   prev.className = 'cr-preview';
@@ -559,286 +381,15 @@ function openCameraRaw() {
       busy(true, 'Camera Raw: przetwarzanie pełnej rozdzielczości…');
       await nextFrame();
       try {
-        const orig = getData(L.canvas);
-        const bl = crBlurs(L.canvas, 1, P);
+        const orig = getData(T.canvas);
+        const bl = crBlurs(T.canvas, 1, P);
         const out = new ImageData(orig.width, orig.height);
         crProcess(orig, out, P, bl.big, bl.mid, bl.small);
         if (d.sel) blendByMask(orig, out, getData(d.sel));
-        pixelAction('Camera Raw', L, () => putData(L.canvas, out), d);
+        commitTarget(T, 'Camera Raw', dataToCanvas(out)); App.lastFilter = { title: 'Filtr Camera Raw', run: openCameraRaw };
       } finally { busy(false); }
     },
   });
   render();
 }
 
-/* ===== Operacje na obrazie ===== */
-const ImageOps = {
-  resizeDialog() {
-    const d = App.cur; if (!d) return;
-    const ratio = d.width / d.height;
-    const wI = h('input', { type: 'number', min: 1, max: 30000, value: d.width });
-    const hI = h('input', { type: 'number', min: 1, max: 30000, value: d.height });
-    const pI = h('input', { type: 'number', min: 1, max: 2000, value: 100 });
-    const lock = h('input', { type: 'checkbox', checked: true });
-    const q = h('select', null, h('option', { value: 'high' }, 'Wysoka (dwusześcienna)'), h('option', { value: 'medium' }, 'Średnia'), h('option', { value: 'pixel' }, 'Najbliższy sąsiad (piksele)'));
-    wI.addEventListener('input', () => { if (lock.checked) hI.value = Math.max(1, Math.round(wI.value / ratio)); pI.value = Math.round(wI.value / d.width * 100); });
-    hI.addEventListener('input', () => { if (lock.checked) wI.value = Math.max(1, Math.round(hI.value * ratio)); pI.value = Math.round(hI.value / d.height * 100); });
-    pI.addEventListener('input', () => { wI.value = Math.max(1, Math.round(d.width * pI.value / 100)); hI.value = Math.max(1, Math.round(d.height * pI.value / 100)); });
-    openModal({
-      title: 'Rozmiar obrazu', width: 380,
-      content: h('div', { class: 'form' }, h('div', { class: 'row' }, field('Szerokość (px)', wI), field('Wysokość (px)', hI)), field('Skala (%)', pI), h('label', { class: 'opt-check' }, lock, 'Zachowaj proporcje'), field('Jakość', q)),
-      buttons: [{ label: 'Anuluj' }, { label: 'OK', primary: true, action: () => { ImageOps.resize(+wI.value | 0, +hI.value | 0, q.value); } }],
-    });
-  },
-  resize(w, hh, quality = 'high') {
-    if (w < 1 || hh < 1) return;
-    docAction('Rozmiar obrazu', d => {
-      d.layers.forEach(L => {
-        const c = newCanvas(w, hh), g = c.getContext('2d');
-        if (quality === 'pixel') g.imageSmoothingEnabled = false; else g.imageSmoothingQuality = quality;
-        // stopniowe zmniejszanie dla lepszej jakości
-        let src = L.canvas;
-        if (quality !== 'pixel') {
-          while (src.width / 2 > w && src.height / 2 > hh) {
-            const t = newCanvas(Math.round(src.width / 2), Math.round(src.height / 2));
-            const tg = t.getContext('2d'); tg.imageSmoothingQuality = 'high'; tg.drawImage(src, 0, 0, t.width, t.height);
-            src = t;
-          }
-        }
-        g.drawImage(src, 0, 0, w, hh);
-        L.canvas = c;
-        if (L.text) L.text = null;
-      });
-      d.width = w; d.height = hh; d.composite = newCanvas(w, hh);
-      setSelection(d, null);
-    });
-    fitView();
-  },
-  canvasSizeDialog() {
-    const d = App.cur; if (!d) return;
-    const wI = h('input', { type: 'number', min: 1, max: 30000, value: d.width });
-    const hI = h('input', { type: 'number', min: 1, max: 30000, value: d.height });
-    let anchor = 4;
-    const grid = h('div', { class: 'anchor-grid' });
-    for (let i = 0; i < 9; i++) {
-      const b = h('button', { class: i === anchor ? 'on' : '' });
-      b.addEventListener('click', () => { anchor = i; $$('button', grid).forEach((x, j) => x.classList.toggle('on', j === i)); });
-      grid.append(b);
-    }
-    openModal({
-      title: 'Rozmiar płótna', width: 380,
-      content: h('div', { class: 'form' }, h('div', { class: 'row' }, field('Szerokość (px)', wI), field('Wysokość (px)', hI)), field('Zakotwiczenie', grid)),
-      buttons: [{ label: 'Anuluj' }, { label: 'OK', primary: true, action: () => ImageOps.canvasSize(+wI.value | 0, +hI.value | 0, anchor) }],
-    });
-  },
-  canvasSize(w, hh, anchor) {
-    if (w < 1 || hh < 1) return;
-    docAction('Rozmiar płótna', d => {
-      const ax = anchor % 3, ay = (anchor / 3) | 0;
-      const ox = Math.round((w - d.width) * ax / 2), oy = Math.round((hh - d.height) * ay / 2);
-      d.layers.forEach(L => { const c = newCanvas(w, hh); c.getContext('2d').drawImage(L.canvas, ox, oy); L.canvas = c; L.text = null; });
-      d.width = w; d.height = hh; d.composite = newCanvas(w, hh);
-      setSelection(d, null);
-    });
-    fitView();
-  },
-  rotate(deg) {
-    docAction(deg === 180 ? 'Obrót 180°' : deg > 0 ? 'Obrót 90° w prawo' : 'Obrót 90° w lewo', d => {
-      const sw = deg === 180 ? d.width : d.height, sh = deg === 180 ? d.height : d.width;
-      d.layers.forEach(L => {
-        const c = newCanvas(sw, sh), g = c.getContext('2d');
-        g.translate(sw / 2, sh / 2); g.rotate(deg * Math.PI / 180); g.drawImage(L.canvas, -d.width / 2, -d.height / 2);
-        L.canvas = c; L.text = null;
-      });
-      d.width = sw; d.height = sh; d.composite = newCanvas(sw, sh);
-      setSelection(d, null);
-    });
-    fitView();
-  },
-  flip(horizontal) {
-    docAction(horizontal ? 'Odbicie w poziomie' : 'Odbicie w pionie', d => {
-      d.layers.forEach(L => {
-        const c = newCanvas(d.width, d.height), g = c.getContext('2d');
-        if (horizontal) { g.translate(d.width, 0); g.scale(-1, 1); } else { g.translate(0, d.height); g.scale(1, -1); }
-        g.drawImage(L.canvas, 0, 0); L.canvas = c; L.text = null;
-      });
-      setSelection(d, null);
-    });
-  },
-  cropToSelection() {
-    const d = App.cur;
-    if (!d || !d.selBounds) { toast('Najpierw zaznacz obszar', 'warn'); return; }
-    const b = d.selBounds;
-    applyCrop(b.x, b.y, b.w, b.h);
-  },
-  trim() {
-    const d = App.cur; if (!d) return;
-    const b = alphaBounds(flatten(d));
-    if (!b) { toast('Obraz jest całkowicie przezroczysty', 'warn'); return; }
-    if (b.w === d.width && b.h === d.height) { toast('Brak przezroczystych krawędzi do przycięcia'); return; }
-    applyCrop(b.x, b.y, b.w, b.h);
-  },
-};
-
-/* ===== Operacje na warstwach ===== */
-const LayerOps = {
-  add() {
-    docAction('Nowa warstwa', d => { insertLayer(d, createLayer(d.width, d.height, nextLayerName(d)), d.activeId); });
-  },
-  duplicate() {
-    const d = App.cur; const L = activeLayer(d); if (!L) return;
-    if (d.sel) { this.viaCopy(); return; }
-    docAction('Duplikat warstwy', dd => {
-      const N = Object.assign({}, L, { id: uid(), name: L.name + ' kopia', canvas: cloneCanvas(L.canvas) });
-      insertLayer(dd, N, L.id);
-    });
-  },
-  viaCopy(cut) {
-    const d = App.cur; const L = activeLayer(d); if (!L || !d.sel) return;
-    const piece = maskedCopy(L.canvas, d);
-    docAction(cut ? 'Warstwa przez wycięcie' : 'Warstwa przez kopiowanie', dd => {
-      if (cut) {
-        if (L.locked) return false;
-        const c = cloneCanvas(L.canvas), g = c.getContext('2d'); g.globalCompositeOperation = 'destination-out'; g.drawImage(dd.sel, 0, 0);
-        const LL = dd.layers.find(x => x.id === L.id); LL.canvas = c;
-      }
-      const N = createLayer(dd.width, dd.height, nextLayerName(dd)); N.canvas = piece;
-      insertLayer(dd, N, L.id);
-    });
-  },
-  remove() {
-    const d = App.cur; const L = activeLayer(d); if (!L) return;
-    if (d.layers.length <= 1) { toast('Dokument musi mieć co najmniej jedną warstwę', 'warn'); return; }
-    docAction('Usunięcie warstwy', dd => {
-      const i = layerIndex(dd, L.id);
-      dd.layers.splice(i, 1);
-      dd.activeId = dd.layers[Math.max(0, i - 1)].id;
-    });
-  },
-  mergeDown() {
-    const d = App.cur; const L = activeLayer(d); if (!L) return;
-    const i = layerIndex(d, L.id);
-    if (i <= 0) { toast('Brak warstwy poniżej', 'warn'); return; }
-    docAction('Scalenie w dół', dd => {
-      const below = dd.layers[i - 1];
-      const c = cloneCanvas(below.canvas), g = c.getContext('2d');
-      // warstwa dolna: zastosuj jej krycie, aby wynik wyglądał tak samo
-      if (below.opacity < 1) { const t = newCanvas(c.width, c.height), tg = t.getContext('2d'); tg.globalAlpha = below.opacity; tg.drawImage(below.canvas, 0, 0); g.clearRect(0, 0, c.width, c.height); g.drawImage(t, 0, 0); }
-      if (L.visible) { g.globalAlpha = L.opacity; g.globalCompositeOperation = L.blend; g.drawImage(L.canvas, 0, 0); }
-      const nb = Object.assign({}, below, { canvas: c, opacity: 1, text: null });
-      dd.layers.splice(i - 1, 2, nb);
-      dd.activeId = nb.id;
-    });
-  },
-  mergeVisible() {
-    const d = App.cur; if (!d) return;
-    docAction('Scalenie widocznych', dd => {
-      const c = flatten(dd);
-      const vis = dd.layers.filter(l => l.visible);
-      if (vis.length < 2) return false;
-      const firstIdx = layerIndex(dd, vis[0].id);
-      const N = createLayer(dd.width, dd.height, 'Scalone'); N.canvas = c;
-      dd.layers = dd.layers.filter(l => !l.visible);
-      dd.layers.splice(Math.min(firstIdx, dd.layers.length), 0, N);
-      dd.activeId = N.id;
-    });
-  },
-  flattenImage() {
-    docAction('Spłaszczenie obrazu', dd => {
-      const N = createLayer(dd.width, dd.height, 'Tło'); N.canvas = flatten(dd);
-      dd.layers = [N]; dd.activeId = N.id;
-    });
-  },
-  move(dir) {
-    const d = App.cur; const L = activeLayer(d); if (!L) return;
-    const i = layerIndex(d, L.id), j = i + dir;
-    if (j < 0 || j >= d.layers.length) return;
-    docAction(dir > 0 ? 'Warstwa wyżej' : 'Warstwa niżej', dd => { const a = dd.layers; [a[i], a[j]] = [a[j], a[i]]; });
-  },
-  moveTo(id, targetIndex) {
-    docAction('Zmiana kolejności warstw', dd => {
-      const i = layerIndex(dd, id); if (i < 0) return false;
-      const [L] = dd.layers.splice(i, 1);
-      dd.layers.splice(clamp(targetIndex, 0, dd.layers.length), 0, L);
-      if (layerIndex(dd, id) === i) return false;
-    });
-  },
-  setProp(id, prop, value, name) {
-    docAction(name, dd => { const L = dd.layers.find(l => l.id === id); if (!L || L[prop] === value) return false; L[prop] = value; });
-  },
-  async rename(id) {
-    const d = App.cur; const L = d.layers.find(l => l.id === id); if (!L) return;
-    const n = await promptDialog('Zmień nazwę warstwy', 'Nazwa', L.name);
-    if (n && n.trim()) this.setProp(id, 'name', n.trim(), 'Zmiana nazwy');
-  },
-  clear() {
-    const d = App.cur; const L = editableLayer(); if (!L) return;
-    pixelAction(d.sel ? 'Usunięcie zaznaczonego' : 'Wyczyszczenie warstwy', L, (g, c) => {
-      if (d.sel) { g.globalCompositeOperation = 'destination-out'; g.drawImage(d.sel, 0, 0); }
-      else g.clearRect(0, 0, c.width, c.height);
-    });
-  },
-  fillWith(color) {
-    const d = App.cur; const L = editableLayer(); if (!L) return;
-    const t = newCanvas(d.width, d.height), tg = t.getContext('2d'); tg.fillStyle = color; tg.fillRect(0, 0, d.width, d.height);
-    const src = maskedCopy(t, d);
-    pixelAction('Wypełnienie', L, g => g.drawImage(src, 0, 0));
-  },
-  strokeSelection() {
-    const d = App.cur; const L = editableLayer(); if (!L) return;
-    if (!d.selPath) { toast('Najpierw zaznacz obszar', 'warn'); return; }
-    const wI = slider({ label: 'Grubość', min: 1, max: 100, value: 3, unit: 'px' });
-    openModal({
-      title: 'Obrysuj zaznaczenie', width: 380, content: h('div', { class: 'form' }, wI, h('p', { class: 'muted small' }, 'Kolor: kolor pierwszoplanowy')),
-      buttons: [{ label: 'Anuluj' }, { label: 'OK', primary: true, action: () => {
-        const w = wI.get();
-        pixelAction('Obrys zaznaczenia', L, g => { g.strokeStyle = App.fg; g.lineWidth = w; g.lineJoin = 'round'; g.stroke(d.selPath); });
-      } }],
-    });
-  },
-  flipLayer(horizontal) {
-    const d = App.cur; const L = editableLayer(); if (!L) return;
-    const src = cloneCanvas(L.canvas);
-    pixelAction(horizontal ? 'Odbicie warstwy w poziomie' : 'Odbicie warstwy w pionie', L, (g, c) => {
-      g.clearRect(0, 0, c.width, c.height);
-      if (horizontal) { g.translate(c.width, 0); g.scale(-1, 1); } else { g.translate(0, c.height); g.scale(1, -1); }
-      g.drawImage(src, 0, 0);
-    });
-  },
-  transformDialog() {
-    const d = App.cur; const L = editableLayer(); if (!L) return;
-    commitTool();
-    const src = cloneCanvas(L.canvas);
-    const b = alphaBounds(src) || { x: 0, y: 0, w: d.width, h: d.height };
-    const cx = b.x + b.w / 2, cy = b.y + b.h / 2;
-    const v = { sx: 100, sy: 100, rot: 0, dx: 0, dy: 0, link: true };
-    const live = newCanvas(d.width, d.height);
-    d.live = { layerId: L.id, canvas: live, mode: 'replace' };
-    const draw = () => {
-      const g = live.getContext('2d'); resetCtx(g); g.clearRect(0, 0, d.width, d.height);
-      g.imageSmoothingQuality = 'high';
-      g.translate(cx + v.dx, cy + v.dy); g.rotate(v.rot * Math.PI / 180); g.scale(v.sx / 100, v.sy / 100);
-      g.drawImage(src, -cx, -cy);
-      resetCtx(g);
-      markDirty(d);
-    };
-    let sX, sY;
-    const link = h('input', { type: 'checkbox', checked: true, onchange: e => { v.link = e.target.checked; } });
-    sX = slider({ label: 'Skala X', min: 1, max: 500, value: 100, unit: '%', onInput: x => { v.sx = x; if (v.link) { v.sy = x; sY.set(x); } draw(); } });
-    sY = slider({ label: 'Skala Y', min: 1, max: 500, value: 100, unit: '%', onInput: y => { v.sy = y; if (v.link) { v.sx = y; sX.set(y); } draw(); } });
-    const rot = slider({ label: 'Obrót', min: -180, max: 180, step: 0.5, value: 0, unit: '°', onInput: x => { v.rot = x; draw(); } });
-    const dx = slider({ label: 'Przesunięcie X', min: -d.width, max: d.width, value: 0, unit: 'px', onInput: x => { v.dx = x; draw(); } });
-    const dy = slider({ label: 'Przesunięcie Y', min: -d.height, max: d.height, value: 0, unit: 'px', onInput: x => { v.dy = x; draw(); } });
-    draw();
-    openModal({
-      title: 'Przekształć warstwę', width: 440, className: 'side-modal',
-      content: h('div', { class: 'form' }, sX, sY, h('label', { class: 'opt-check' }, link, 'Zachowaj proporcje'), rot, dx, dy),
-      buttons: [{ label: 'Anuluj' }, { label: 'Zastosuj', primary: true }],
-      onClose: ok => {
-        d.live = null;
-        if (ok) pixelAction('Przekształcenie', L, (g, c) => { g.clearRect(0, 0, c.width, c.height); g.drawImage(live, 0, 0); }, d);
-        else markDirty(d);
-      },
-    });
-  },
-};

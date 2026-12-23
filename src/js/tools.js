@@ -1,805 +1,431 @@
 'use strict';
-/* ===== Narzędzia ===== */
+/* ===== Narzędzia: definicje, paski opcji, grupy jak w Photoshopie ===== */
 
 const TO_DEFAULTS = {
-  move: { autoSelect: false },
-  marquee: { mode: 'new' }, ellipse: { mode: 'new' }, lasso: { mode: 'new' },
-  wand: { mode: 'new', tolerance: 32, contiguous: true, allLayers: false },
-  crop: {},
-  eyedrop: { sample: 1, allLayers: true },
-  brush: { size: 20, hardness: 80, opacity: 100 },
-  eraser: { size: 30, hardness: 80, opacity: 100 },
-  clone: { size: 40, hardness: 50, opacity: 100, aligned: true, allLayers: false },
-  fill: { tolerance: 32, contiguous: true, allLayers: false, opacity: 100 },
-  gradient: { type: 'linear', mode: 'fgbg', opacity: 100 },
-  text: { family: 'Segoe UI', size: 48, bold: false, italic: false, align: 'left', outline: 0, shadow: false },
-  shape: { type: 'rect', style: 'fill', width: 4, newLayer: true },
-  hand: {}, zoom: {},
+  move: { autoSelect: true, asGroup: false, controls: false },
+  marquee: { mode: 'new', feather: 0, style: 'n', rw: 1, rh: 1 }, ellipse: { mode: 'new', feather: 0, style: 'n', rw: 1, rh: 1 }, row: { mode: 'new' }, col: { mode: 'new' },
+  lasso: { mode: 'new', feather: 0 }, plasso: { mode: 'new', feather: 0 }, mlasso: { mode: 'new', feather: 0, width: 10, contrast: 10 },
+  object: { mode: 'new' }, qsel: { mode: 'add', size: 30, all: false }, wand: { mode: 'new', tolerance: 32, contiguous: true, allLayers: false, aa: true, sample: 1 },
+  crop: { ratio: '', rw: '', rh: '', del: false, grid: 'thirds' }, pcrop: {},
+  eyedrop: { sample: 1, allLayers: true }, ruler: {},
+  spot: { ...BR, size: 25, hardness: 90, sample: 'cur' }, heal: { ...BR, size: 25, hardness: 80, aligned: true, sample: 'cur' }, patch: { mode: 'new', fill: 'src' }, redeye: { size: 50, dark: 50 },
+  brush: { ...BR }, pencil: { ...BR, size: 1, hardness: 100, spacing: 5, smooth: 0 }, recolor: { ...BR, size: 40, hardness: 80, rmode: 'color', tolerance: 30, sampling: 'cont' },
+  clone: { ...BR, size: 40, hardness: 50, aligned: true, sample: 'cur' }, patstamp: { ...BR, size: 60, pattern: 0 }, history: { ...BR, size: 40 },
+  eraser: { ...BR, size: 30 }, bgerase: { ...BR, size: 60, hardness: 80, tolerance: 25, sampling: 'cont', protect: false }, magice: { tolerance: 32, contiguous: true, aa: true, allLayers: false, opacity: 100 },
+  gradient: { type: 'linear', preset: 0, grad: null, mode: 'source-over', opacity: 100, reverse: false }, fill: { src: 'fg', pattern: 0, tolerance: 32, contiguous: true, allLayers: false, opacity: 100, mode: 'source-over', aa: true },
+  blurt: { ...BR, size: 40, hardness: 20, opacity: 50 }, sharpt: { ...BR, size: 40, hardness: 20, opacity: 50 }, smudge: { ...BR, size: 30, hardness: 30, opacity: 60, spacing: 8, finger: false },
+  dodge: { ...BR, size: 65, hardness: 0, opacity: 50, range: 'm' }, burn: { ...BR, size: 65, hardness: 0, opacity: 50, range: 'm' }, sponge: { ...BR, size: 65, hardness: 0, opacity: 50, smode: 'desat' },
+  pen: { mode: 'path', auto: true }, fpen: { mode: 'path' }, anchorp: {}, convert: {}, psel: {}, dsel: {},
+  text: { ...TEXT_DEF }, textmask: { ...TEXT_DEF },
+  shape: { mode: 'shape', fillOn: true, strokeOn: false, stroke: '#000000', width: 3, radius: 0 }, hand: {}, rotate: {}, zoom: { dir: 1 }, transform: { link: true },
 };
+['rrect', 'ellipseS', 'triangle', 'polygon', 'line', 'custom'].forEach(k => { TO_DEFAULTS[k] = { ...TO_DEFAULTS.shape }; });
+Object.assign(TO_DEFAULTS.rrect, { radius: 20 }); Object.assign(TO_DEFAULTS.polygon, { sides: 5, star: 100 }); Object.assign(TO_DEFAULTS.line, { width: 4, arrow: false }); Object.assign(TO_DEFAULTS.custom, { shape: 'heart' });
 let TO = {};
-function loadToolOptions() {
-  let saved = {};
-  try { saved = JSON.parse(localStorage.getItem('imagecut.tools') || '{}'); } catch { /* ignore */ }
-  for (const k in TO_DEFAULTS) TO[k] = Object.assign({}, TO_DEFAULTS[k], saved[k] || {});
-}
-const saveToolOptions = debounce(() => localStorage.setItem('imagecut.tools', JSON.stringify(TO)), 300);
+function loadToolOptions() { let s = {}; try { s = JSON.parse(localStorage.getItem('imagecut.tools2') || '{}'); } catch { /* ignore */ } for (const k in TO_DEFAULTS) TO[k] = Object.assign({}, TO_DEFAULTS[k], s[k] || {}); }
+const saveToolOptions = debounce(() => localStorage.setItem('imagecut.tools2', JSON.stringify(TO)), 300);
 
-/* ---- Paski opcji ---- */
-function optSlider(tool, key, label, min, max, step = 1, unit = '') {
-  return slider({
-    label, min, max, step, value: TO[tool][key], unit, className: 'compact',
-    onInput: v => { TO[tool][key] = v; saveToolOptions(); requestRender(); },
-  });
+/* ---- Kontrolki paska opcji ---- */
+function scrubNum(label, min, max, step, unit, get, set, title) { // liczba z przeciąganą etykietą i suwakiem
+  const n = h('input', { type: 'number', min, max, step, value: get(), title: title || '' }), l = h('span', { class: 'scrub', title: 'Przeciągnij, aby zmienić' }, label), put = v => { v = clamp(Math.round(v / step) * step, min, max); v = Math.round(v * 1000) / 1000; n.value = v; set(v); };
+  n.addEventListener('change', () => put(+n.value || 0)); n.addEventListener('keydown', e => { if (e.key === 'Enter') { put(+n.value || 0); n.blur(); } });
+  l.addEventListener('pointerdown', e => { e.preventDefault(); l.setPointerCapture(e.pointerId); const x0 = e.clientX, v0 = +n.value, k = Math.max(step, (max - min) > 400 ? Math.max(1, v0 / 50) : (max - min) / 200); const mv = m => put(v0 + (m.clientX - x0) * k); l.addEventListener('pointermove', mv); l.addEventListener('pointerup', () => l.removeEventListener('pointermove', mv), { once: true }); });
+  const a = h('button', { class: 'dd', title: 'Suwak', onclick: () => { const r = a.getBoundingClientRect(), s = h('input', { type: 'range', min, max: max > 1000 ? 1000 : max, step, value: n.value, oninput: () => put(+s.value) }); popover(h('div', { class: 'range-pop' }, s), r.right - 170, r.bottom + 4); } }, '▾');
+  return h('label', { class: 'opt-num' }, l, n, unit ? h('span', { class: 'unit' }, unit) : null, a);
 }
-function optCheck(tool, key, label, onChange) {
-  const c = h('input', { type: 'checkbox', checked: TO[tool][key] });
-  c.addEventListener('change', () => { TO[tool][key] = c.checked; saveToolOptions(); if (onChange) onChange(); });
-  return h('label', { class: 'opt-check' }, c, label);
-}
-function optSelect(tool, key, label, options, onChange) {
-  const s = h('select', null, options.map(([v, l]) => h('option', { value: v }, l)));
-  s.value = TO[tool][key];
-  s.addEventListener('change', () => { TO[tool][key] = isNaN(+s.value) || s.value === '' ? s.value : +s.value; saveToolOptions(); if (onChange) onChange(); });
-  return h('label', { class: 'opt-select' }, label ? h('span', null, label) : null, s);
-}
-function optSeg(tool, key, options) {
-  const wrap = h('div', { class: 'seg' });
-  options.forEach(([v, l, title]) => {
-    const b = h('button', { class: TO[tool][key] === v ? 'on' : '', title: title || '', html: l });
-    b.addEventListener('click', () => {
-      TO[tool][key] = v; saveToolOptions();
-      $$('button', wrap).forEach(x => x.classList.remove('on')); b.classList.add('on');
-    });
-    wrap.append(b);
-  });
-  return wrap;
-}
-function selModeSeg(tool) {
-  return optSeg(tool, 'mode', [
-    ['new', '▢', 'Nowe zaznaczenie'], ['add', '⊕', 'Dodaj do zaznaczenia (Shift)'],
-    ['subtract', '⊖', 'Odejmij od zaznaczenia (Alt)'], ['intersect', '⊗', 'Część wspólna (Shift+Alt)'],
-  ]);
-}
-function selMode(tool, e) {
-  if (e.shiftKey && e.altKey) return 'intersect';
-  if (e.shiftKey) return 'add';
-  if (e.altKey) return 'subtract';
-  return TO[tool].mode;
-}
-function sep() { return h('span', { class: 'opt-sep' }); }
-function hint(t) { return h('span', { class: 'opt-hint' }, t); }
-
-/* ---- Silnik pędzla ---- */
-const BE = { active: false, dirty: false, lastEnd: null, lastEndLayer: null };
-const cloneState = { src: null, offset: null };
-
-function makeStamp(size, hardness, color) {
-  const s = Math.max(1, Math.ceil(size)) + 2;
-  const c = newCanvas(s, s);
-  const g = c.getContext('2d');
-  const r = size / 2, cx = s / 2;
-  const { r: R, g: G, b: B } = hexToRgb(color);
-  if (size <= 2 || hardness >= 0.99) {
-    g.fillStyle = `rgb(${R},${G},${B})`;
-    g.beginPath(); g.arc(cx, cx, Math.max(0.5, r), 0, Math.PI * 2); g.fill();
-  } else {
-    const grd = g.createRadialGradient(cx, cx, r * hardness, cx, cx, r);
-    grd.addColorStop(0, `rgba(${R},${G},${B},1)`);
-    grd.addColorStop(1, `rgba(${R},${G},${B},0)`);
-    g.fillStyle = grd;
-    g.beginPath(); g.arc(cx, cx, r, 0, Math.PI * 2); g.fill();
-  }
-  return c;
-}
-function pressureOf(e) { return e.pointerType === 'pen' && e.pressure > 0 ? 0.15 + 0.85 * e.pressure : 1; }
-
-function brushBegin(kind, p, e) {
-  const d = App.cur;
-  const L = editableLayer();
-  if (!L) return false;
-  const o = TO[kind];
-  if (kind === 'clone') {
-    if (!cloneState.src) { toast('Przytrzymaj Alt i kliknij, aby wskazać źródło klonowania', 'warn'); return false; }
-    BE.source = o.allLayers ? flatten(d) : cloneCanvas(L.canvas);
-    if (!cloneState.offset || !o.aligned) cloneState.offset = { x: cloneState.src.x - p.x, y: cloneState.src.y - p.y };
-    BE.off = cloneState.offset;
-  }
-  Object.assign(BE, {
-    kind, d, L, size: o.size, opacity: o.opacity / 100, active: true, rest: 0,
-    stamp: makeStamp(o.size, o.hardness / 100, kind === 'brush' ? App.fg : '#000000'),
-    stroke: temp('stroke', d.width, d.height),
-    live: temp('strokeLive', d.width, d.height),
-  });
-  const pr = pressureOf(e);
-  if (e.shiftKey && BE.lastEnd && BE.lastEndLayer === L.id) { BE.last = BE.lastEnd; brushLine(p, pr); }
-  else { BE.last = { x: p.x, y: p.y }; dab(p.x, p.y, pr); }
-  d.live = { layerId: L.id, canvas: BE.live, mode: 'replace' };
-  BE.dirty = true;
-  requestRender();
-  return true;
-}
-function dab(x, y, pr) {
-  const s = BE.stamp;
-  const w = s.width * pr;
-  const g = BE.stroke.getContext('2d');
-  if (BE.kind === 'clone') {
-    const iw = Math.ceil(w);
-    const t = temp('cloneDab', iw, iw);
-    const tg = t.getContext('2d');
-    tg.drawImage(BE.source, x + BE.off.x - iw / 2, y + BE.off.y - iw / 2, iw, iw, 0, 0, iw, iw);
-    tg.globalCompositeOperation = 'destination-in';
-    tg.drawImage(s, 0, 0, iw, iw);
-    g.drawImage(t, x - iw / 2, y - iw / 2);
-  } else {
-    g.drawImage(s, x - w / 2, y - w / 2, w, w);
-  }
-}
-function brushLine(p, pr) {
-  const dx = p.x - BE.last.x, dy = p.y - BE.last.y;
-  const dist = Math.hypot(dx, dy);
-  const sp = Math.max(0.5, BE.size * 0.1);
-  let pos = sp - BE.rest;
-  while (pos <= dist) {
-    const k = dist ? pos / dist : 0;
-    dab(BE.last.x + dx * k, BE.last.y + dy * k, pr);
-    pos += sp;
-  }
-  BE.rest = dist - (pos - sp);
-  BE.last = { x: p.x, y: p.y };
-  BE.dirty = true;
-}
-function updateBrushLive() {
-  if (!BE.active || !BE.dirty) return;
-  const { d, L } = BE;
-  const lv = BE.live.getContext('2d');
-  resetCtx(lv);
-  lv.clearRect(0, 0, d.width, d.height);
-  lv.drawImage(L.canvas, 0, 0);
-  let st = BE.stroke;
-  if (d.sel) {
-    const m = temp('strokeMask', d.width, d.height);
-    const mg = m.getContext('2d');
-    mg.drawImage(st, 0, 0);
-    mg.globalCompositeOperation = 'destination-in';
-    mg.drawImage(d.sel, 0, 0);
-    st = m;
-  }
-  lv.globalAlpha = BE.opacity;
-  lv.globalCompositeOperation = BE.kind === 'eraser' ? 'destination-out' : 'source-over';
-  lv.drawImage(st, 0, 0);
-  resetCtx(lv);
-  d.needsComposite = true;
-  BE.dirty = false;
-}
-App.preRender.push(updateBrushLive);
-function brushEnd() {
-  if (!BE.active) return;
-  BE.dirty = true;
-  updateBrushLive();
-  const { d, L, live } = BE;
-  const name = { brush: 'Pędzel', eraser: 'Gumka', clone: 'Stempel' }[BE.kind];
-  BE.active = false;
-  d.live = null;
-  pixelAction(name, L, g => { g.clearRect(0, 0, L.canvas.width, L.canvas.height); g.drawImage(live, 0, 0); }, d);
-  BE.lastEnd = BE.last; BE.lastEndLayer = L.id;
-  BE.source = null;
-}
-function brushOverlay(kind) {
-  return (g, z) => {
-    if (!App.hover) return;
-    const r = TO[kind].size / 2;
-    g.lineWidth = 1 / z;
-    g.beginPath(); g.arc(App.hover.x, App.hover.y, Math.max(r, 1 / z), 0, Math.PI * 2);
-    g.strokeStyle = 'rgba(0,0,0,.8)'; g.stroke();
-    g.beginPath(); g.arc(App.hover.x, App.hover.y, Math.max(r - 1 / z, 0.5 / z), 0, Math.PI * 2);
-    g.strokeStyle = 'rgba(255,255,255,.9)'; g.stroke();
-    if (kind === 'clone' && cloneState.src) {
-      let sx = cloneState.src.x, sy = cloneState.src.y;
-      if (BE.active && BE.off) { sx = App.hover.x + BE.off.x; sy = App.hover.y + BE.off.y; }
-      else if (cloneState.offset && TO.clone.aligned) { sx = App.hover.x + cloneState.offset.x; sy = App.hover.y + cloneState.offset.y; }
-      const s = 6 / z;
-      g.beginPath(); g.moveTo(sx - s, sy); g.lineTo(sx + s, sy); g.moveTo(sx, sy - s); g.lineTo(sx, sy + s);
-      g.strokeStyle = '#fff'; g.lineWidth = 3 / z; g.stroke();
-      g.strokeStyle = '#000'; g.lineWidth = 1 / z; g.stroke();
-      g.beginPath(); g.arc(sx, sy, r, 0, Math.PI * 2); g.setLineDash([3 / z, 3 / z]); g.stroke();
-    }
-  };
-}
-function brushOptions(kind) {
-  return bar => {
-    bar.append(
-      optSlider(kind, 'size', 'Rozmiar', 1, 1000, 1, 'px'),
-      optSlider(kind, 'hardness', 'Twardość', 0, 100, 1, '%'),
-      optSlider(kind, 'opacity', 'Krycie', 1, 100, 1, '%'),
-    );
-    if (kind === 'clone') bar.append(sep(), optCheck('clone', 'aligned', 'Wyrównany'), optCheck('clone', 'allLayers', 'Próbkuj wszystkie warstwy'), hint('Alt+klik = źródło'));
-    else bar.append(hint('[ ] rozmiar · Shift+klik = linia prosta'));
-  };
+const optSlider = (tool, key, label, min, max, step = 1, unit = '') => scrubNum(label + ':', min, max, step, unit, () => TO[tool][key], v => { TO[tool][key] = v; saveToolOptions(); requestRender(); });
+function optCheck(tool, key, label, onChange) { const c = h('input', { type: 'checkbox', checked: TO[tool][key], onchange: () => { TO[tool][key] = c.checked; saveToolOptions(); if (onChange) onChange(); requestRender(); } }); return h('label', { class: 'opt-check' }, c, label); }
+function optSelect(tool, key, label, options, onChange) { const s = h('select', null, options.map(([v, l]) => h('option', { value: v }, l))); s.value = TO[tool][key]; s.addEventListener('change', () => { TO[tool][key] = isNaN(+s.value) || s.value === '' ? s.value : +s.value; saveToolOptions(); if (onChange) onChange(); }); return h('label', { class: 'opt-select' }, label ? h('span', null, label + ':') : null, s); }
+function optMode(tool, key = 'mode') { const s = blendOptions(h('select', { class: 'mode-sel' })); s.value = TO[tool][key]; s.addEventListener('change', () => { TO[tool][key] = s.value; saveToolOptions(); }); return h('label', { class: 'opt-select' }, h('span', null, 'Tryb:'), s); }
+function optSeg(tool, key, options, onChange) { const w = h('div', { class: 'seg' }); options.forEach(([v, l, t]) => { const b = h('button', { class: TO[tool][key] === v ? 'on' : '', title: t || '', html: l }); b.addEventListener('click', () => { TO[tool][key] = v; saveToolOptions(); $$('button', w).forEach(x => x.classList.toggle('on', x === b)); if (onChange) onChange(v); }); w.append(b); }); return w; }
+const sep = () => h('span', { class: 'opt-sep' });
+const hint = t => h('span', { class: 'opt-hint' }, t);
+const optBtn = (l, fn, t) => h('button', { class: 'btn small', title: t || '', onclick: fn }, l);
+const optIcon = (i, t, fn) => h('button', { class: 'icon-btn', title: t, html: icon(i, 17), onclick: fn });
+const selModeSeg = t => optSeg(t, 'mode', [['new', icon('selnew', 15), 'Nowe zaznaczenie'], ['add', icon('seladd', 15), 'Dodaj do zaznaczenia (Shift)'], ['subtract', icon('selsub', 15), 'Odejmij od zaznaczenia (Alt)'], ['intersect', icon('selint', 15), 'Przecięcie z zaznaczeniem (Shift+Alt)']]);
+const refineBtn = () => optBtn('Zaznacz i maskuj…', () => SelectOps.refine(), 'Ctrl+Alt+R');
+const SAMPLE = [['cur', 'Bieżąca warstwa'], ['below', 'Bieżąca i poniżej'], ['all', 'Wszystkie warstwy']];
+function selMode(tool, e) { if (e.shiftKey && e.altKey) return 'intersect'; if (e.shiftKey) return 'add'; if (e.altKey) return 'subtract'; return TO[tool].mode; }
+function brushBar(bar, id, extra) {
+  const o = TO[id], b = h('button', { class: 'tip-btn', title: 'Wybór pędzla (prawy przycisk na obrazie)', onclick: () => { const r = b.getBoundingClientRect(); brushPopup(r.left, r.bottom + 4, id); } }, (() => { const c = newCanvas(24, 24), t = makeTip(Object.assign({}, BR, o, { size: clamp(o.size, 3, 22) }), css('--tx').trim() || '#fff'); c.getContext('2d').drawImage(t, 12 - t.width / 2, 12 - t.height / 2); return c; })(), '▾');
+  bar.append(b, optIcon('brushset', 'Ustawienia pędzla (F5)', () => showPanel('brushset', true)), optSlider(id, 'size', 'Rozmiar', 1, 2500, 1, 'px'));
+  if (id !== 'pencil') bar.append(optSlider(id, 'hardness', 'Twardość', 0, 100, 1, '%'));
+  bar.append(sep());
+  if (['brush', 'pencil', 'clone', 'patstamp', 'history', 'heal'].includes(id)) bar.append(optMode(id));
+  if (extra) extra(bar);
+  const lbl = { blurt: 'Siła', sharpt: 'Siła', smudge: 'Siła', dodge: 'Ekspozycja', burn: 'Ekspozycja' }[id] || 'Krycie';
+  if (!['spot', 'heal', 'bgerase', 'recolor'].includes(id)) bar.append(optSlider(id, 'opacity', lbl, 1, 100, 1, '%'));
+  if (['brush', 'eraser', 'clone', 'patstamp', 'history', 'sponge'].includes(id)) bar.append(optSlider(id, 'flow', 'Przepływ', 1, 100, 1, '%'));
+  if (['brush', 'pencil', 'eraser'].includes(id)) bar.append(optSlider(id, 'smooth', 'Wygładzanie', 0, 100, 1, '%'));
 }
 
-/* ---- Wypełnianie przez zalewanie (różdżka/wiadro) ---- */
-function floodMask(img, sx, sy, tol, contiguous) {
-  const { width: W, height: H, data } = img;
-  const out = new Uint8Array(W * H);
-  const i0 = (sy * W + sx) * 4;
-  const r0 = data[i0], g0 = data[i0 + 1], b0 = data[i0 + 2], a0 = data[i0 + 3];
-  const match = i => {
-    const j = i * 4;
-    const a = data[j + 3];
-    if (a0 === 0) return a <= tol;
-    return Math.abs(data[j] - r0) <= tol && Math.abs(data[j + 1] - g0) <= tol && Math.abs(data[j + 2] - b0) <= tol && Math.abs(a - a0) <= tol;
-  };
+/* ---- Różdżka / wiadro ---- */
+function floodMask(img, sx, sy, tol, contiguous, ref) {
+  const { width: W, height: H, data } = img, out = new Uint8Array(W * H), i0 = (sy * W + sx) * 4, [r0, g0, b0, a0] = ref || [data[i0], data[i0 + 1], data[i0 + 2], data[i0 + 3]];
+  const match = i => { const j = i * 4, a = data[j + 3]; if (a0 === 0) return a <= tol; return Math.abs(data[j] - r0) <= tol && Math.abs(data[j + 1] - g0) <= tol && Math.abs(data[j + 2] - b0) <= tol && Math.abs(a - a0) <= tol; };
   if (!contiguous) { for (let i = 0; i < W * H; i++) if (match(i)) out[i] = 1; return out; }
   const stack = [sx, sy];
   while (stack.length) {
-    const y = stack.pop(); let x = stack.pop();
-    let i = y * W + x;
-    while (x >= 0 && !out[i] && match(i)) { x--; i--; }
-    x++; i++;
-    let up = false, dn = false;
-    while (x < W && !out[i] && match(i)) {
-      out[i] = 1;
-      if (y > 0) { const u = i - W; if (!out[u] && match(u)) { if (!up) { stack.push(x, y - 1); up = true; } } else up = false; }
-      if (y < H - 1) { const v = i + W; if (!out[v] && match(v)) { if (!dn) { stack.push(x, y + 1); dn = true; } } else dn = false; }
-      x++; i++;
-    }
+    const y = stack.pop(); let x = stack.pop(), i = y * W + x;
+    while (x >= 0 && !out[i] && match(i)) { x--; i--; } x++; i++; let up = false, dn = false;
+    while (x < W && !out[i] && match(i)) { out[i] = 1; if (y > 0) { const u = i - W; if (!out[u] && match(u)) { if (!up) { stack.push(x, y - 1); up = true; } } else up = false; } if (y < H - 1) { const v = i + W; if (!out[v] && match(v)) { if (!dn) { stack.push(x, y + 1); dn = true; } } else dn = false; } x++; i++; }
   }
   return out;
 }
-function sampleSource(d, allLayers) {
-  return allLayers ? getData(flatten(d)) : getData(activeLayer(d).canvas);
-}
+const sampleSource = (d, all) => getData(all || activeLayer(d).group || activeLayer(d).adj ? flatten(d) : activeLayer(d).canvas);
+const inDoc = (d, p) => p.x >= 0 && p.y >= 0 && p.x < d.width && p.y < d.height;
+function finishShapeSel(d, draw, mode, feather, name) { let m = newCanvas(d.width, d.height); const g = m.getContext('2d'); g.fillStyle = '#fff'; g.beginPath(); draw(g); g.fill(); if (feather > 0) { const f = newCanvas(d.width, d.height), fg = f.getContext('2d'); fg.filter = `blur(${feather}px)`; fg.drawImage(m, 0, 0); m = f; } combineSelection(d, m, mode, name); }
+/* przeciąganie obrysu istniejącego zaznaczenia narzędziem zaznaczania */
+const SELMOVE = { st: null, begin(d, p, e, mode) { if (!d.sel || mode !== 'new' || !inDoc(d, p) || e.shiftKey || e.altKey) return false; if (d.sel.getContext('2d').getImageData(p.x | 0, p.y | 0, 1, 1).data[3] < 128) return false; this.st = { d, p, dx: 0, dy: 0 }; return true; }, move(p) { const s = this.st; s.dx = Math.round(p.x - s.p.x); s.dy = Math.round(p.y - s.p.y); s.d.selOffset = { x: s.dx, y: s.dy }; requestRender(); }, end() { const { d, dx, dy } = this.st; this.st = null; d.selOffset = null; if (!dx && !dy) { deselect(); return; } this.shift(d, dx, dy); }, shift(d, dx, dy) { const m = newCanvas(d.width, d.height); m.getContext('2d').drawImage(d.sel, dx, dy); setSelection(d, m, 'Przesunięcie zaznaczenia'); } };
 
-/* ---- Narzędzia zaznaczania kształtem ---- */
-function shapeSelectTool(id, name, key, iconName, kind) {
-  let st = null;
+function shapeSelectTool(id, name, kind) {
+  let st = null; const box = () => { const { a, b } = st; return st.center ? { x: a.x - Math.abs(b.x - a.x), y: a.y - Math.abs(b.y - a.y), w: Math.abs(b.x - a.x) * 2, h: Math.abs(b.y - a.y) * 2 } : { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(b.x - a.x), h: Math.abs(b.y - a.y) }; };
   return {
-    id, name, key, icon: iconName, cursor: 'crosshair',
-    hint: 'Przeciągnij, aby zaznaczyć. Shift = dodaj, Alt = odejmij',
-    options: bar => bar.append(selModeSeg(id), sep(), hint('Ctrl+D odznacz · Ctrl+Shift+I odwróć')),
-    down(p, e) { st = { a: p, b: p, mode: selMode(id, e), pts: [p] }; },
+    id, name, key: 'M', icon: id, cursor: 'crosshair', sel: true, hint: 'Przeciągnij, aby zaznaczyć. Shift = dodaj / kwadrat, Alt = odejmij / od środka, Spacja = przesuń zaznaczenie w trakcie',
+    options: bar => { bar.append(selModeSeg(id), sep(), optSlider(id, 'feather', 'Wtapianie', 0, 250, 0.5, 'px'), optSelect(id, 'style', 'Styl', [['n', 'Zwykły'], ['r', 'Stałe proporcje'], ['s', 'Stały rozmiar']], refreshOptions)); if (TO[id].style !== 'n') bar.append(optSlider(id, 'rw', 'Szer.', 1, 20000), optSlider(id, 'rh', 'Wys.', 1, 20000)); bar.append(refineBtn()); },
+    down(p, e) { const d = App.cur, mode = selMode(id, e); if (SELMOVE.begin(d, p, e, mode)) return; p = snapPoint(p, e); st = { a: p, b: p, mode, sh0: e.shiftKey, al0: e.altKey }; if (TO[id].style === 's') st.b = { x: p.x + TO[id].rw, y: p.y + TO[id].rh }; },
     move(p, e) {
-      if (!st) return;
-      if (kind === 'lasso') st.pts.push(p);
-      else {
-        let b = p;
-        if (e.shiftKey && st.mode !== 'add') { const s = Math.max(Math.abs(p.x - st.a.x), Math.abs(p.y - st.a.y)); b = { x: st.a.x + Math.sign(p.x - st.a.x) * s, y: st.a.y + Math.sign(p.y - st.a.y) * s }; }
-        st.b = b;
-      }
-      requestRender();
+      if (SELMOVE.st) { SELMOVE.move(p); return; } if (!st) return; if (App.spaceDown) { if (st.sp) { const dx = p.x - st.sp.x, dy = p.y - st.sp.y; st.a = { x: st.a.x + dx, y: st.a.y + dy }; st.b = { x: st.b.x + dx, y: st.b.y + dy }; } st.sp = p; requestRender(); return; } st.sp = null; p = snapPoint(p, e); const o = TO[id]; if (!e.shiftKey) st.sh0 = false; if (!e.altKey) st.al0 = false; st.center = e.altKey && !st.al0;
+      if (o.style === 's') { st.a = p; st.b = { x: p.x + o.rw, y: p.y + o.rh }; } else { let b = p; const r = o.style === 'r' ? o.rw / o.rh : e.shiftKey && !st.sh0 ? 1 : 0; if (r) { const w = Math.max(Math.abs(p.x - st.a.x), Math.abs(p.y - st.a.y) * r); b = { x: st.a.x + (Math.sign(p.x - st.a.x) || 1) * w, y: st.a.y + (Math.sign(p.y - st.a.y) || 1) * w / r }; } st.b = b; } requestRender();
     },
-    up() {
-      if (!st) return;
-      const d = App.cur, s = st; st = null;
-      const dist = Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y);
-      if ((kind === 'lasso' ? s.pts.length < 3 : dist < 1.5) ) {
-        if (s.mode === 'new') setSelection(d, null);
-        requestRender(); return;
-      }
-      const m = newCanvas(d.width, d.height);
-      const g = m.getContext('2d');
-      g.fillStyle = '#fff';
-      g.beginPath();
-      if (kind === 'rect') {
-        const x = Math.round(Math.min(s.a.x, s.b.x)), y = Math.round(Math.min(s.a.y, s.b.y));
-        const x2 = Math.round(Math.max(s.a.x, s.b.x)), y2 = Math.round(Math.max(s.a.y, s.b.y));
-        g.rect(x, y, x2 - x, y2 - y);
-      } else if (kind === 'ellipse') {
-        const cx = (s.a.x + s.b.x) / 2, cy = (s.a.y + s.b.y) / 2;
-        g.ellipse(cx, cy, Math.abs(s.b.x - s.a.x) / 2, Math.abs(s.b.y - s.a.y) / 2, 0, 0, Math.PI * 2);
-      } else {
-        s.pts.forEach((q, i) => (i ? g.lineTo(q.x, q.y) : g.moveTo(q.x, q.y)));
-        g.closePath();
-      }
-      g.fill();
-      combineSelection(d, m, s.mode);
-    },
-    cancel() { st = null; },
-    overlay(g, z) {
-      if (!st) return;
-      g.lineWidth = 1 / z;
-      g.beginPath();
-      if (kind === 'rect') g.rect(Math.min(st.a.x, st.b.x), Math.min(st.a.y, st.b.y), Math.abs(st.b.x - st.a.x), Math.abs(st.b.y - st.a.y));
-      else if (kind === 'ellipse') g.ellipse((st.a.x + st.b.x) / 2, (st.a.y + st.b.y) / 2, Math.abs(st.b.x - st.a.x) / 2, Math.abs(st.b.y - st.a.y) / 2, 0, 0, Math.PI * 2);
-      else { st.pts.forEach((q, i) => (i ? g.lineTo(q.x, q.y) : g.moveTo(q.x, q.y))); }
-      g.strokeStyle = '#fff'; g.stroke();
-      g.setLineDash([4 / z, 4 / z]); g.strokeStyle = '#000'; g.stroke();
-    },
+    up() { App.snapLines = []; if (SELMOVE.st) { SELMOVE.end(); return; } if (!st) return; const d = App.cur, b = box(), mode = st.mode; st = null; if (b.w < 1 || b.h < 1) { if (mode === 'new') deselect(); requestRender(); return; } finishShapeSel(d, g => { if (kind === 'rect') { const x = Math.round(b.x), y = Math.round(b.y); g.rect(x, y, Math.round(b.x + b.w) - x, Math.round(b.y + b.h) - y); } else g.ellipse(b.x + b.w / 2, b.y + b.h / 2, b.w / 2, b.h / 2, 0, 0, Math.PI * 2); }, mode, TO[id].feather, name); },
+    cancel() { st = null; }, status() { if (!st) return ''; const b = box(); return `${Math.round(b.w)} × ${Math.round(b.h)}`; },
+    overlay(g, z) { if (!st) return; const b = box(); g.lineWidth = 1 / z; g.beginPath(); if (kind === 'rect') g.rect(b.x, b.y, b.w, b.h); else g.ellipse(b.x + b.w / 2, b.y + b.h / 2, b.w / 2, b.h / 2, 0, 0, 7); dashStroke(g, z); },
   };
 }
-
-/* ---- Kształty ---- */
-function drawShape(g, o, a, b, shift) {
-  let x1 = a.x, y1 = a.y, x2 = b.x, y2 = b.y;
-  if (shift && o.type !== 'line' && o.type !== 'arrow') {
-    const s = Math.max(Math.abs(x2 - x1), Math.abs(y2 - y1));
-    x2 = x1 + Math.sign(x2 - x1 || 1) * s; y2 = y1 + Math.sign(y2 - y1 || 1) * s;
-  }
-  if (shift && (o.type === 'line' || o.type === 'arrow')) {
-    const ang = Math.round(Math.atan2(y2 - y1, x2 - x1) / (Math.PI / 4)) * (Math.PI / 4);
-    const len = Math.hypot(x2 - x1, y2 - y1);
-    x2 = x1 + Math.cos(ang) * len; y2 = y1 + Math.sin(ang) * len;
-  }
-  const fillC = o.style === 'both' ? App.bg : App.fg;
-  g.lineWidth = o.width; g.lineJoin = 'round'; g.lineCap = 'round';
-  g.strokeStyle = App.fg; g.fillStyle = fillC;
-  g.beginPath();
-  if (o.type === 'rect') g.rect(Math.min(x1, x2), Math.min(y1, y2), Math.abs(x2 - x1), Math.abs(y2 - y1));
-  else if (o.type === 'roundrect') g.roundRect(Math.min(x1, x2), Math.min(y1, y2), Math.abs(x2 - x1), Math.abs(y2 - y1), Math.min(Math.abs(x2 - x1), Math.abs(y2 - y1)) * 0.18);
-  else if (o.type === 'ellipse') g.ellipse((x1 + x2) / 2, (y1 + y2) / 2, Math.abs(x2 - x1) / 2, Math.abs(y2 - y1) / 2, 0, 0, Math.PI * 2);
-  else {
-    g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke();
-    if (o.type === 'arrow') {
-      const ang = Math.atan2(y2 - y1, x2 - x1), hl = Math.max(10, o.width * 4);
-      g.beginPath();
-      g.moveTo(x2, y2);
-      g.lineTo(x2 - hl * Math.cos(ang - 0.45), y2 - hl * Math.sin(ang - 0.45));
-      g.lineTo(x2 - hl * Math.cos(ang + 0.45), y2 - hl * Math.sin(ang + 0.45));
-      g.closePath(); g.fillStyle = App.fg; g.fill();
-    }
-    return;
-  }
-  if (o.style === 'fill' || o.style === 'both') g.fill();
-  if (o.style === 'stroke' || o.style === 'both') g.stroke();
-}
-
-/* ---- Tekst ---- */
-function textFont(m) { return `${m.italic ? 'italic ' : ''}${m.bold ? 'bold ' : ''}${m.size}px "${m.family}"`; }
-function renderTextTo(g, m) {
-  g.font = textFont(m);
-  g.textBaseline = 'top';
-  g.textAlign = m.align;
-  const lines = m.text.split('\n');
-  const lh = m.size * 1.25;
-  let maxW = 0;
-  lines.forEach(l => { maxW = Math.max(maxW, g.measureText(l).width); });
-  if (m.shadow) { g.shadowColor = 'rgba(0,0,0,.55)'; g.shadowBlur = m.size * 0.12; g.shadowOffsetX = m.size * 0.05; g.shadowOffsetY = m.size * 0.06; }
-  lines.forEach((l, i) => {
-    const y = m.y + i * lh;
-    if (m.outline > 0) { g.lineWidth = m.outline * 2; g.lineJoin = 'round'; g.strokeStyle = m.outlineColor; g.strokeText(l, m.x, y); }
-    g.fillStyle = m.color; g.fillText(l, m.x, y);
-  });
-  g.shadowColor = 'transparent';
-  const x0 = m.align === 'left' ? m.x : m.align === 'center' ? m.x - maxW / 2 : m.x - maxW;
-  return { x: x0, y: m.y, w: maxW, h: lines.length * lh };
-}
-function openTextEditor(p, editLayer) {
-  const d = App.cur;
-  const base = editLayer ? editLayer.text : null;
-  const m = base ? Object.assign({}, base) : Object.assign({ text: '', x: Math.round(p.x), y: Math.round(p.y), color: App.fg, outlineColor: App.bg }, TO.text);
-  const live = newCanvas(d.width, d.height);
-  const anchor = activeLayer(d);
-  d.live = editLayer ? { layerId: editLayer.id, canvas: live, mode: 'replace' } : { layerId: anchor ? anchor.id : null, canvas: live, mode: 'above' };
-  const draw = () => {
-    const g = live.getContext('2d'); resetCtx(g); g.clearRect(0, 0, live.width, live.height);
-    if (m.text) renderTextTo(g, m);
-    else if (!editLayer) { /* pusty */ }
-    markDirty(d);
+function dashStroke(g, z) { g.setLineDash([]); g.strokeStyle = '#fff'; g.stroke(); g.setLineDash([4 / z, 4 / z]); g.strokeStyle = '#000'; g.stroke(); g.setLineDash([]); }
+const lineTool = (id, name, vert) => ({ id, name, icon: id, cursor: 'crosshair', sel: true, hint: 'Kliknij, aby zaznaczyć ' + (vert ? 'kolumnę' : 'wiersz') + ' o szerokości 1 piksela', options: bar => bar.append(selModeSeg(id)), down(p, e) { const d = App.cur; if (!inDoc(d, p)) return; finishShapeSel(d, g => (vert ? g.rect(p.x | 0, 0, 1, d.height) : g.rect(0, p.y | 0, d.width, 1)), selMode(id, e), 0, name); } });
+/* Lasso swobodne, wielokątne, magnetyczne */
+function lassoTool(id, name, kind) {
+  let st = null; const close = () => { if (!st) return; const d = App.cur, s = st; st = null; const pts = s.pts; if (pts.length < 3) { if (s.mode === 'new') deselect(); requestRender(); return; } finishShapeSel(d, g => pts.forEach((q, i) => (i ? g.lineTo(q.x, q.y) : g.moveTo(q.x, q.y))), s.mode, TO[id].feather, name); };
+  const mag = p => { const d = App.cur, r = Math.max(1, TO[id].width), x0 = clamp(Math.round(p.x - r), 1, d.width - 2), x1 = clamp(Math.round(p.x + r), 1, d.width - 2), y0 = clamp(Math.round(p.y - r), 1, d.height - 2), y1 = clamp(Math.round(p.y + r), 1, d.height - 2), a = st.img.data, W = d.width; let best = TO[id].contrast * 2.5, o = p; for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) { const q = Math.hypot(x - p.x, y - p.y); if (q > r) continue; const i = (y * W + x) * 4, G = Math.abs(a[i + 4] - a[i - 4]) + Math.abs(a[i + 5] - a[i - 3]) + Math.abs(a[i + 6] - a[i - 2]) + Math.abs(a[i + W * 4] - a[i - W * 4]) + Math.abs(a[i + 1 + W * 4] - a[i + 1 - W * 4]) + Math.abs(a[i + 2 + W * 4] - a[i + 2 - W * 4]), v = G * (1 - q / r * 0.6); if (v > best) { best = v; o = { x: x + 0.5, y: y + 0.5 }; } } return o; };
+  return {
+    id, name, key: 'L', icon: id, cursor: 'crosshair', sel: true, hint: kind === 'free' ? 'Rysuj obrys. Shift = dodaj, Alt = odejmij' : 'Klikaj kolejne punkty. Dwuklik / Enter zamyka, Backspace usuwa punkt, Esc anuluje', options: bar => { bar.append(selModeSeg(id), sep(), optSlider(id, 'feather', 'Wtapianie', 0, 250, 0.5, 'px')); if (kind === 'mag') bar.append(optSlider(id, 'width', 'Szerokość', 1, 100, 1, 'px'), optSlider(id, 'contrast', 'Kontrast', 1, 100, 1, '%')); bar.append(refineBtn()); },
+    down(p, e) { if (st && kind !== 'free') { const f = st.pts[0]; if (st.pts.length > 2 && Math.hypot(p.x - f.x, p.y - f.y) < 8 / App.cur.zoom) { close(); return; } if (kind === 'poly' && e.shiftKey) p = snap45(st.pts[st.pts.length - 1], p); st.pts.push(kind === 'mag' ? mag(p) : p); st.fixed = st.pts.length; requestRender(); return; } const mode = selMode(id, e); if (SELMOVE.begin(App.cur, p, e, mode)) return; st = { pts: [p], mode, cur: p, fixed: 1 }; if (kind === 'mag') { st.img = getData(flatten(App.cur)); st.pts[0] = mag(p); } },
+    move(p) { if (SELMOVE.st) { SELMOVE.move(p); return; } if (!st) return; if (kind === 'free') st.pts.push(p); requestRender(); }, hover(p, e) { if (!st) return; st.cur = kind === 'poly' && e.shiftKey ? snap45(st.pts[st.pts.length - 1], p) : p; if (kind === 'mag') { const l = st.pts[st.pts.length - 1]; if (Math.hypot(p.x - l.x, p.y - l.y) > 7) { const m = mag(p), n = st.pts.length; if (n > st.fixed && Math.hypot(m.x - st.pts[n - 1].x, m.y - st.pts[n - 1].y) < 2) return; st.pts.push(m); } } requestRender(); },
+    up() { if (SELMOVE.st) { SELMOVE.end(); return; } if (kind === 'free') close(); }, dbl() { close(); }, keydown(e) { if (!st) return false; if (e.key === 'Enter') { close(); return true; } if (e.key === 'Backspace' || e.key === 'Delete') { st.pts.pop(); st.fixed = Math.min(st.fixed, st.pts.length); if (!st.pts.length) st = null; requestRender(); return true; } if (e.key === 'Escape') { st = null; requestRender(); return true; } return false; }, cancel() { if (st) { st = null; requestRender(); return 'handled'; } },
+    overlay(g, z) { if (!st) return; g.lineWidth = 1 / z; g.beginPath(); st.pts.forEach((q, i) => (i ? g.lineTo(q.x, q.y) : g.moveTo(q.x, q.y))); if (kind !== 'free') g.lineTo(st.cur.x, st.cur.y); dashStroke(g, z); if (kind === 'mag') st.pts.forEach((q, i) => { if (i % 4 === 0) { g.fillStyle = '#fff'; g.fillRect(q.x - 2 / z, q.y - 2 / z, 4 / z, 4 / z); g.strokeStyle = '#000'; g.strokeRect(q.x - 2 / z, q.y - 2 / z, 4 / z, 4 / z); } }); },
   };
-  const ta = h('textarea', { rows: 4, class: 'wide', placeholder: 'Wpisz tekst…', autofocus: true }, m.text);
-  ta.addEventListener('input', () => { m.text = ta.value; draw(); });
-  const fam = h('select', null, ['Segoe UI', 'Arial', 'Arial Black', 'Calibri', 'Cambria', 'Comic Sans MS', 'Consolas', 'Courier New', 'Georgia', 'Impact', 'Lucida Console', 'Palatino Linotype', 'Segoe Script', 'Tahoma', 'Times New Roman', 'Trebuchet MS', 'Verdana'].map(f => h('option', { value: f, style: { fontFamily: f } }, f)));
-  fam.value = m.family;
-  fam.addEventListener('change', () => { m.family = fam.value; draw(); });
-  const size = slider({ label: 'Rozmiar', min: 4, max: 600, value: m.size, unit: 'px', onInput: v => { m.size = v; draw(); } });
-  const bold = h('input', { type: 'checkbox', checked: m.bold, onchange: e => { m.bold = e.target.checked; draw(); } });
-  const ital = h('input', { type: 'checkbox', checked: m.italic, onchange: e => { m.italic = e.target.checked; draw(); } });
-  const shad = h('input', { type: 'checkbox', checked: m.shadow, onchange: e => { m.shadow = e.target.checked; draw(); } });
-  const align = h('select', { onchange: e => { m.align = e.target.value; draw(); } }, h('option', { value: 'left' }, 'Do lewej'), h('option', { value: 'center' }, 'Do środka'), h('option', { value: 'right' }, 'Do prawej'));
-  align.value = m.align;
-  const col = h('input', { type: 'color', value: m.color, oninput: e => { m.color = e.target.value; draw(); } });
-  const ocol = h('input', { type: 'color', value: m.outlineColor, oninput: e => { m.outlineColor = e.target.value; draw(); } });
-  const outl = slider({ label: 'Obrys', min: 0, max: 40, value: m.outline, unit: 'px', onInput: v => { m.outline = v; draw(); } });
-  draw();
-  openModal({
-    title: editLayer ? 'Edytuj tekst' : 'Dodaj tekst', width: 480, noPrimaryEnter: true, className: 'side-modal',
-    content: h('div', { class: 'form' }, ta,
-      h('div', { class: 'row' }, field('Czcionka', fam), field('Wyrównanie', align)),
-      size,
-      h('div', { class: 'row' }, field('Kolor', col), field('Kolor obrysu', ocol),
-        h('label', { class: 'opt-check' }, bold, 'Pogrubienie'), h('label', { class: 'opt-check' }, ital, 'Kursywa'), h('label', { class: 'opt-check' }, shad, 'Cień')),
-      outl, h('p', { class: 'muted small' }, 'Ctrl+Enter – zatwierdź. Tekst pozostaje edytowalny: kliknij go narzędziem Tekst.')),
-    buttons: [{ label: 'Anuluj' }, { label: 'OK', primary: true }],
-    onClose: ok => {
-      d.live = null;
-      markDirty(d);
-      if (!ok || !m.text.trim()) return;
-      Object.assign(TO.text, { family: m.family, size: m.size, bold: m.bold, italic: m.italic, align: m.align, outline: m.outline, shadow: m.shadow });
-      saveToolOptions();
-      const c = newCanvas(d.width, d.height);
-      const bb = renderTextTo(c.getContext('2d'), m);
-      const meta = Object.assign({}, m, { bbox: bb });
-      docAction(editLayer ? 'Edycja tekstu' : 'Tekst', dd => {
-        if (editLayer) {
-          const L = dd.layers.find(l => l.id === editLayer.id);
-          if (!L) return false;
-          L.canvas = c; L.text = meta; L.name = 'T: ' + m.text.split('\n')[0].slice(0, 24);
-        } else {
-          const L = createLayer(dd.width, dd.height, 'T: ' + m.text.split('\n')[0].slice(0, 24));
-          L.canvas = c; L.text = meta;
-          insertLayer(dd, L, dd.activeId);
-        }
-      });
-    },
-  });
 }
+const snap45 = (a, p) => { const k = Math.round(Math.atan2(p.y - a.y, p.x - a.x) / (Math.PI / 4)) * Math.PI / 4, l = Math.hypot(p.x - a.x, p.y - a.y); return { x: a.x + Math.cos(k) * l, y: a.y + Math.sin(k) * l }; };
 
-/* ---- Kadrowanie ---- */
-function applyCrop(x, y, w, hh) {
-  x = Math.round(x); y = Math.round(y); w = Math.round(w); hh = Math.round(hh);
-  if (w < 1 || hh < 1) return;
-  docAction('Kadrowanie', d => {
-    d.layers.forEach(L => {
-      const c = newCanvas(w, hh);
-      c.getContext('2d').drawImage(L.canvas, -x, -y);
-      L.canvas = c;
-    });
-    d.width = w; d.height = hh;
-    d.composite = newCanvas(w, hh);
-    setSelection(d, null);
-  });
-  fitView();
-}
+/* ---- Szybkie zaznaczanie ---- */
+const QSEL = {
+  id: 'qsel', name: 'Szybkie zaznaczanie', key: 'W', icon: 'qsel', cursor: 'none', brush: true, sel: true, hint: 'Maluj po obiekcie – zaznaczenie samo dochodzi do krawędzi. Alt = odejmij', st: null,
+  options: bar => bar.append(optSeg('qsel', 'mode', [['new', icon('selnew', 15), 'Nowe'], ['add', icon('seladd', 15), 'Dodaj'], ['subtract', icon('selsub', 15), 'Odejmij']]), optSlider('qsel', 'size', 'Rozmiar', 1, 500, 1, 'px'), optCheck('qsel', 'all', 'Próbkuj wszystkie warstwy'), optBtn('Zaznacz obiekt', () => SelectOps.subject()), refineBtn()),
+  down(p, e) { const d = App.cur, W = d.width, H = d.height, md = e.altKey ? 'subtract' : TO.qsel.mode; const t = newCanvas(W, H), g = t.getContext('2d'); g.filter = 'blur(1px)'; g.drawImage(TO.qsel.all || !isPixelLayer(activeLayer(d)) ? flatten(d) : activeLayer(d).canvas, 0, 0); g.filter = 'none'; this.st = { d, img: getData(t).data, bits: new Uint8Array(W * H), mode: md, base: md === 'new' ? null : d.sel, x0: W, y0: H, x1: 0, y1: 0 }; this.grow(p); },
+  grow(p) {
+    const s = this.st, d = s.d, W = d.width, H = d.height, r = TO.qsel.size / 2, a = s.img, q = []; let n = 0; const m = [0, 0, 0], v = [0, 0, 0]; for (let y = Math.max(0, Math.floor(p.y - r)); y <= Math.min(H - 1, p.y + r); y++) for (let x = Math.max(0, Math.floor(p.x - r)); x <= Math.min(W - 1, p.x + r); x++) if (Math.hypot(x - p.x, y - p.y) <= r) { const i = y * W + x; for (let c = 0; c < 3; c++) { m[c] += a[i * 4 + c]; v[c] += a[i * 4 + c] ** 2; } n++; q.push(i); } if (!n) return;
+    let sd = 0; for (let c = 0; c < 3; c++) { m[c] /= n; sd = Math.max(sd, Math.sqrt(Math.max(0, v[c] / n - m[c] * m[c]))); } const tol = clamp(14 + sd * 1.7, 14, 62), step = 11, lim = Math.max(40, r * 9), li = lim * lim; q.forEach(i => { s.bits[i] = 1; });
+    while (q.length) { const i = q.pop(), x = i % W, y = i / W | 0; if (x < s.x0) s.x0 = x; if (x > s.x1) s.x1 = x; if (y < s.y0) s.y0 = y; if (y > s.y1) s.y1 = y; const go = j => { if (s.bits[j]) return; const X = j % W, Y = j / W | 0; if ((X - p.x) ** 2 + (Y - p.y) ** 2 > li) return; const J = j * 4, I = i * 4; if (Math.abs(a[J] - m[0]) > tol || Math.abs(a[J + 1] - m[1]) > tol || Math.abs(a[J + 2] - m[2]) > tol) return; if (Math.abs(a[J] - a[I]) > step || Math.abs(a[J + 1] - a[I + 1]) > step || Math.abs(a[J + 2] - a[I + 2]) > step) return; s.bits[j] = 1; q.push(j); }; if (x) go(i - 1); if (x < W - 1) go(i + 1); if (y) go(i - W); if (y < H - 1) go(i + W); } this.show();
+  },
+  mask() { const s = this.st, d = s.d, o = maskFromBits(s.bits, d.width, d.height); if (s.mode === 'new' || !s.base) return s.mode === 'subtract' ? newCanvas(d.width, d.height) : o; const c = cloneCanvas(s.base), g = c.getContext('2d'); g.globalCompositeOperation = s.mode === 'subtract' ? 'destination-out' : 'source-over'; g.drawImage(o, 0, 0); return c; },
+  show() { if (this.t) return; this.t = setTimeout(() => { this.t = 0; if (this.st) { if (!this.st.before) this.st.before = snap(this.st.d); applySelection(this.st.d, this.mask()); requestRender(); } }, 40); },
+  move(p, e, pts) { if (!this.st) return; const l = this.st.last || p; if (Math.hypot(p.x - l.x, p.y - l.y) > TO.qsel.size / 4 || !this.st.last) { this.st.last = p; this.grow(p); } void pts; },
+  up() { const s = this.st; if (!s) return; clearTimeout(this.t); this.t = 0; const before = s.before || snap(s.d), m = antialiasMask(this.mask()); this.st = null; applySelection(s.d, m); pushState(s.d, 'Szybkie zaznaczanie', before); }, cancel() { if (this.st) this.up(); },
+  overlay(g, z) { if (!App.hover) return; g.lineWidth = 1 / z; const r = TO.qsel.size / 2; g.beginPath(); g.arc(App.hover.x, App.hover.y, r, 0, 7); g.strokeStyle = '#000'; g.stroke(); g.beginPath(); g.arc(App.hover.x, App.hover.y, Math.max(0.5, r - 1 / z), 0, 7); g.strokeStyle = '#fff'; g.stroke(); g.beginPath(); const s = 3 / z; g.moveTo(App.hover.x - s, App.hover.y); g.lineTo(App.hover.x + s, App.hover.y); if (!App.altDown && TO.qsel.mode !== 'subtract') { g.moveTo(App.hover.x, App.hover.y - s); g.lineTo(App.hover.x, App.hover.y + s); } g.strokeStyle = '#000'; g.stroke(); },
+};
+/* Zaznaczanie obiektu: prostokąt wokół obiektu → zawężenie do obiektu */
+const OBJSEL = Object.assign(shapeSelectTool('marquee', '', 'rect'), { id: 'object', name: 'Zaznaczanie obiektów', key: 'W', icon: 'object', st: null, hint: 'Obrysuj prostokątem obiekt – zostanie wyodrębniony z tła',
+  options: bar => bar.append(selModeSeg('object'), sep(), optBtn('Zaznacz obiekt (cały obraz)', () => SelectOps.subject()), refineBtn()), down(p, e) { this.st = { a: p, b: p, mode: selMode('object', e) }; }, move(p) { if (this.st) { this.st.b = p; requestRender(); } }, cancel() { this.st = null; }, status: () => '',
+  up() { const s = this.st, d = App.cur; if (!s) return; this.st = null; const x = clamp(Math.floor(Math.min(s.a.x, s.b.x)), 0, d.width), y = clamp(Math.floor(Math.min(s.a.y, s.b.y)), 0, d.height), w = clamp(Math.ceil(Math.max(s.a.x, s.b.x)), 0, d.width) - x, hh = clamp(Math.ceil(Math.max(s.a.y, s.b.y)), 0, d.height) - y; if (w < 8 || hh < 8) return; const n = createDoc(w, hh), L = createLayer(w, hh); L.canvas.getContext('2d').drawImage(flatten(d), -x, -y); n.layers = [L]; App.cur = n; try { SelectOps.subject(); } finally { App.cur = d; } if (n.sel) { const m = newCanvas(d.width, d.height); m.getContext('2d').drawImage(n.sel, x, y); combineSelection(d, m, s.mode, 'Zaznaczanie obiektów'); } refreshUI(); },
+  overlay(g, z) { const s = this.st; if (!s) return; g.lineWidth = 1 / z; g.beginPath(); g.rect(Math.min(s.a.x, s.b.x), Math.min(s.a.y, s.b.y), Math.abs(s.b.x - s.a.x), Math.abs(s.b.y - s.a.y)); dashStroke(g, z); } });
 
 /* ---- Przesuwanie ---- */
 const MV = { st: null };
-function pickLayerAt(d, p) {
-  const x = Math.floor(p.x), y = Math.floor(p.y);
-  if (x < 0 || y < 0 || x >= d.width || y >= d.height) return null;
-  for (let i = d.layers.length - 1; i >= 0; i--) {
-    const L = d.layers[i];
-    if (!L.visible) continue;
-    if (L.canvas.getContext('2d').getImageData(x, y, 1, 1).data[3] > 10) return L;
-  }
-  return null;
+function pickLayerAt(d, p, all) {
+  const x = Math.floor(p.x), y = Math.floor(p.y), out = []; if (!inDoc(d, p)) return all ? out : null;
+  for (let i = d.layers.length - 1; i >= 0; i--) { const L = d.layers[i]; if (L.group || L.adj || !layerShown(d, L)) continue; if (L.canvas.getContext('2d').getImageData(x, y, 1, 1).data[3] > 10 && !(L.mask && L.maskOn && maskAlpha(L.mask).getContext('2d').getImageData(x, y, 1, 1).data[3] < 10)) { if (!all) return L; out.push(L); } }
+  return all ? out : null;
 }
-function moveBegin(L) {
-  const d = App.cur;
-  const st = { L, dx: 0, dy: 0, live: temp('moveLive', d.width, d.height), base: null, float: L.canvas };
-  if (d.sel) {
-    st.float = maskedCopy(L.canvas, d);
-    st.base = cloneCanvas(L.canvas);
-    const g = st.base.getContext('2d'); g.globalCompositeOperation = 'destination-out'; g.drawImage(d.sel, 0, 0);
-  }
-  d.live = { layerId: L.id, canvas: st.live, mode: 'replace' };
-  MV.st = st;
-  moveUpdate();
+function moveBegin(copy) {
+  const d = App.cur, before = snap(d); let ls = affectedLayers(d); const lk = ls.find(l => l.locked || l.lockM); if (lk) { toast(`Położenie warstwy „${lk.name}” jest zablokowane`, 'warn'); return false; }
+  if (!ls.some(l => layerShown(d, l))) { toast('Warstwa jest ukryta', 'warn'); return false; }
+  const A = activeLayer(d), st = { d, before, dx: 0, dy: 0, copy };
+  if (d.sel && selectedLayers(d).length === 1 && isPixelLayer(A)) { st.float = maskedCopy(A.canvas, d); st.base = copy ? A.canvas : cloneCanvas(A.canvas); if (!copy) { const g = st.base.getContext('2d'); g.globalCompositeOperation = 'destination-out'; g.drawImage(d.sel, 0, 0); } if (!contentBounds(st.float)) { toast('Nie można przesunąć: zaznaczony obszar jest pusty', 'warn'); return false; } }
+  else if (copy) { const ids = topSelected(d).map(L => dupBlock(d, L)); d.selIds = ids; d.activeId = ids[ids.length - 1]; ls = affectedLayers(d); updateLayersPanel(); }
+  st.items = ls.filter(l => !l.group && !l.adj && !l.fillc).map(L => ({ L, f: st.float ? null : fullContent(L, d) })); st.box = unionBounds(st.items.map(i => { const b = i.f ? contentBounds(i.f.c) : contentBounds(st.float); return b && { x: b.x + (i.f ? i.f.x : 0), y: b.y + (i.f ? i.f.y : 0), w: b.w, h: b.h }; })); st.snap = snapTargets(new Set(ls.map(l => l.id))); MV.st = st; return true;
 }
-function moveUpdate() {
-  const st = MV.st, d = App.cur;
-  const g = st.live.getContext('2d');
-  resetCtx(g); g.clearRect(0, 0, d.width, d.height);
-  if (st.base) g.drawImage(st.base, 0, 0);
-  g.drawImage(st.float, st.dx, st.dy);
-  if (d.sel) d.selOffset = { x: st.dx, y: st.dy };
-  markDirty(d);
-}
+function moveUpdate() { const st = MV.st; if (!st || !st.dirty) return; st.dirty = false; const d = st.d, map = new Map(); st.items.forEach(({ L, f }) => { const c = grab(d.width, d.height), g = c.getContext('2d'); if (st.float) { g.drawImage(st.base, 0, 0); g.drawImage(st.float, st.dx, st.dy); } else g.drawImage(f.c, f.x + st.dx, f.y + st.dy); const m = !st.float && L.mask && L.maskLink ? xformMask(L.mask, T3(st.dx, st.dy), d.width, d.height) : null; map.set(L.id, { canvas: c, mask: m }); }); if (d.live && d.live.map) d.live.map.forEach(v => drop(v.canvas)); d.live = { mode: 'multi', map }; if (st.float) d.selOffset = { x: st.dx, y: st.dy }; markDirty(d); }
+App.preRender.push(moveUpdate);
 function moveEnd() {
-  const st = MV.st, d = App.cur;
-  if (!st) return;
-  MV.st = null;
-  d.live = null; d.selOffset = null;
-  if (!st.dx && !st.dy) { markDirty(d); return; }
-  const live = st.live;
-  pixelAction('Przesunięcie', st.L, (g, c) => { g.clearRect(0, 0, c.width, c.height); g.drawImage(live, 0, 0); }, d);
-  if (d.sel) {
-    const m = newCanvas(d.width, d.height);
-    m.getContext('2d').drawImage(d.sel, st.dx, st.dy);
-    setSelection(d, m);
-  }
+  const st = MV.st; if (!st) return; MV.st = null; const d = st.d; d.live = null; d.selOffset = null; App.snapLines = []; if (!st.dx && !st.dy) { if (st.copy) restore(d, st.before); markDirty(d); if (st.copy) refreshUI(); return; }
+  const M = T3(st.dx, st.dy); if (st.float) { const c = cloneCanvas(st.base); c.getContext('2d').drawImage(st.float, st.dx, st.dy); layerById(d, st.items[0].L.id).canvas = c; const m = newCanvas(d.width, d.height); m.getContext('2d').drawImage(d.sel, st.dx, st.dy); applySelection(d, m); } else affectedLayers(d).forEach(L => xformLayer(L, d, M, d.width, d.height)); pushState(d, st.copy ? 'Powielenie warstwy' : 'Przesunięcie', st.before);
 }
-function nudge(dx, dy) {
-  const L = editableLayer();
-  if (!L) return;
-  moveBegin(L);
-  MV.st.dx = dx; MV.st.dy = dy;
-  moveUpdate();
-  moveEnd();
-}
+function nudge(dx, dy, copy) { if (!moveBegin(copy)) return; MV.st.dx = dx; MV.st.dy = dy; moveEnd(); }
+function drawMoveControls(g, z, d) { const b = unionBounds(affectedLayers(d).filter(l => !l.group && !l.adj && !l.fillc).map(l => fullBounds(l, d))); if (!b) return; g.strokeStyle = '#1473e6'; g.lineWidth = 1 / z; g.strokeRect(b.x, b.y, b.w, b.h); const s = 6 / z; [[0, 0], [.5, 0], [1, 0], [0, .5], [1, .5], [0, 1], [.5, 1], [1, 1]].forEach(([u, v]) => { g.fillStyle = '#fff'; g.fillRect(b.x + b.w * u - s / 2, b.y + b.h * v - s / 2, s, s); g.strokeRect(b.x + b.w * u - s / 2, b.y + b.h * v - s / 2, s, s); }); }
+const alignBtns = () => [['al', 'l', 'Wyrównaj lewe krawędzie'], ['ac', 'c', 'Wyrównaj środki w poziomie'], ['ar', 'r', 'Wyrównaj prawe krawędzie'], ['at', 't', 'Wyrównaj górne krawędzie'], ['am', 'm', 'Wyrównaj środki w pionie'], ['ab', 'b', 'Wyrównaj dolne krawędzie']].map(([i, k, t]) => optIcon(i, t, () => LayerOps.align(k)));
 
-/* ===== Definicje narzędzi ===== */
-const TOOL_LIST = [
-  {
-    id: 'move', name: 'Przesuwanie', key: 'V', icon: 'move', cursor: 'move',
-    hint: 'Przeciągnij, aby przesunąć warstwę lub zaznaczony obszar. Strzałki = 1px (Shift = 10px)',
-    options: bar => bar.append(optCheck('move', 'autoSelect', 'Automatycznie wybierz warstwę'), sep(), hint('Shift = ruch w poziomie/pionie')),
-    down(p) {
-      const d = App.cur;
-      if (TO.move.autoSelect) { const pk = pickLayerAt(d, p); if (pk) { d.activeId = pk.id; updateLayersPanel(); } }
-      const L = editableLayer();
-      if (!L) return;
-      this.start = p;
-      moveBegin(L);
-    },
-    move(p, e) {
-      if (!MV.st) return;
-      let dx = Math.round(p.x - this.start.x), dy = Math.round(p.y - this.start.y);
-      if (e.shiftKey) { if (Math.abs(dx) > Math.abs(dy)) dy = 0; else dx = 0; }
-      MV.st.dx = dx; MV.st.dy = dy;
-      moveUpdate();
-    },
-    up() { moveEnd(); },
-    cancel() { if (MV.st) moveEnd(); },
+/* ---- Prowadnice ---- */
+function guideAt(d, p) { if (!App.settings.guides || !App.settings.extras || App.settings.lockGuides) return null; const t = 4 / d.zoom; let i = d.guides.v.findIndex(x => Math.abs(x - p.x) < t); if (i >= 0) return { k: 'v', i }; i = d.guides.h.findIndex(y => Math.abs(y - p.y) < t); return i >= 0 ? { k: 'h', i } : null; }
+const GD = { st: null, start(k, i) { const d = App.cur; this.st = { d, k, i, before: snap(d) }; if (i == null) { d.guides = { v: d.guides.v.slice(), h: d.guides.h.slice() }; d.guides[k].push(-1e5); this.st.i = d.guides[k].length - 1; } }, move(p) { const { d, k, i } = this.st, g = { v: d.guides.v.slice(), h: d.guides.h.slice() }; g[k][i] = Math.round(k === 'v' ? p.x : p.y); d.guides = g; requestRender(); }, end(out) { const { d, k, i, before } = this.st; this.st = null; if (out) { const g = { v: d.guides.v.slice(), h: d.guides.h.slice() }; g[k].splice(i, 1); d.guides = g; } if (JSON.stringify(before.guides) !== JSON.stringify(d.guides)) pushState(d, out ? 'Usunięcie linii pomocniczej' : 'Linia pomocnicza', before); requestRender(); } };
+
+/* ---- Kadrowanie ---- */
+const CROP_RATIOS = [['', 'Proporcje'], ['orig', 'Oryginalne proporcje'], ['1:1', '1 : 1 (kwadrat)'], ['4:5', '4 : 5 (8 : 10)'], ['5:7', '5 : 7'], ['2:3', '2 : 3 (4 : 6)'], ['3:4', '3 : 4'], ['16:9', '16 : 9'], ['9:16', '9 : 16']];
+const CROP = {
+  id: 'crop', name: 'Kadrowanie', key: 'C', icon: 'crop', cursor: 'crosshair', hint: 'Przeciągnij uchwyty lub narysuj kadr. Poza kadrem = obrót. Enter zatwierdza, Esc anuluje', r: null, a: 0, drag: null, touched: false,
+  enter() { const d = App.cur; if (!d) return; this.a = 0; this.touched = false; const b = d.selBounds; this.r = b ? { x: b.x, y: b.y, w: b.w, h: b.h } : { x: 0, y: 0, w: d.width, h: d.height }; if (b) this.touched = true; this.doc = d; },
+  options(bar) { const o = TO.crop, num = k => { const n = h('input', { type: 'number', value: o[k], placeholder: k === 'rw' ? 'szer.' : 'wys.', onchange: () => { o[k] = +n.value || ''; saveToolOptions(); this.fix(); } }); return n; };
+    bar.append(optSelect('crop', 'ratio', '', CROP_RATIOS, () => { const v = o.ratio, d = App.cur; if (v === 'orig' && d) { o.rw = d.width; o.rh = d.height; } else if (v) [o.rw, o.rh] = String(v).split(':').map(Number); else o.rw = o.rh = ''; saveToolOptions(); refreshOptions(); this.fix(); }), num('rw'), h('button', { class: 'icon-btn', title: 'Zamień', html: icon('swap', 14), onclick: () => { [o.rw, o.rh] = [o.rh, o.rw]; o.ratio = ''; saveToolOptions(); refreshOptions(); this.fix(); } }), num('rh'), optBtn('Wyczyść', () => { o.ratio = o.rw = o.rh = ''; saveToolOptions(); refreshOptions(); }), sep(), optBtn('Wyprostuj', () => { this.straight = true; toast('Narysuj linię, która ma być pozioma lub pionowa'); }, 'Narysuj linię horyzontu'), optSelect('crop', 'grid', 'Nakładka', [['thirds', 'Reguła trójpodziału'], ['grid', 'Siatka'], ['diag', 'Przekątna'], ['gold', 'Złoty podział'], ['', 'Brak']], requestRender), optCheck('crop', 'del', 'Usuń przycięte piksele'), h('span', { class: 'grow' }), ...okCancel(() => { this.enter(); requestRender(); }, () => this.apply())); },
+  ratio() { const o = TO.crop; return o.rw && o.rh ? o.rw / o.rh : 0; }, fix() { const q = this.ratio(), r = this.r; if (!q || !r) return; const cx = r.x + r.w / 2, cy = r.y + r.h / 2; let w = r.w, hh = w / q; if (hh > r.h) { hh = r.h; w = hh * q; } this.r = { x: cx - w / 2, y: cy - hh / 2, w, h: hh }; this.touched = true; requestRender(); },
+  loc(p) { const r = this.r, cx = r.x + r.w / 2, cy = r.y + r.h / 2, c = Math.cos(-this.a), s = Math.sin(-this.a), x = p.x - cx, y = p.y - cy; return { x: cx + x * c - y * s, y: cy + x * s + y * c }; },
+  hit(p) { const r = this.r, q = this.loc(p), t = 9 / App.cur.zoom, L = Math.abs(q.x - r.x) < t, R = Math.abs(q.x - r.x - r.w) < t, T = Math.abs(q.y - r.y) < t, B = Math.abs(q.y - r.y - r.h) < t, ix = q.x > r.x - t && q.x < r.x + r.w + t, iy = q.y > r.y - t && q.y < r.y + r.h + t; if ((L || R || T || B) && ix && iy) return { L: L && !R, R, T: T && !B, B }; return ix && iy ? 'in' : 'out'; },
+  hoverCursor(p) { if (!this.r || this.straight) return 'crosshair'; const k = this.hit(p); if (k === 'in') return this.touched ? 'move' : 'crosshair'; if (k === 'out') return CUR_ROTATE; return (k.L && k.T) || (k.R && k.B) ? 'nwse-resize' : (k.L && k.B) || (k.R && k.T) ? 'nesw-resize' : k.L || k.R ? 'ew-resize' : 'ns-resize'; },
+  down(p) { if (!this.r || this.doc !== App.cur) this.enter(); if (this.straight) { this.drag = { k: 'line', p, q: p }; return; } const k = this.hit(p); if (k === 'in' && !this.touched) { p = snapPoint(p); this.drag = { k: 'new', p }; return; } this.drag = { k, p, l: this.loc(p), r: Object.assign({}, this.r), a: this.a }; },
+  move(p, e) {
+    const D = this.drag; if (!D) return; const q = this.ratio(); if (D.k === 'line') { D.q = p; requestRender(); return; } this.touched = true;
+    if (D.k === 'new') { p = snapPoint(p, e); let w = p.x - D.p.x, hh = p.y - D.p.y; const k = q || (e.shiftKey ? 1 : 0); if (k) { if (Math.abs(w) > Math.abs(hh) * k) hh = Math.sign(hh || 1) * Math.abs(w) / k; else w = Math.sign(w || 1) * Math.abs(hh) * k; } this.r = { x: Math.min(D.p.x, D.p.x + w), y: Math.min(D.p.y, D.p.y + hh), w: Math.max(1, Math.abs(w)), h: Math.max(1, Math.abs(hh)) }; }
+    else if (D.k === 'in') this.r = { x: D.r.x + p.x - D.p.x, y: D.r.y + p.y - D.p.y, w: D.r.w, h: D.r.h };
+    else if (D.k === 'out') { const cx = D.r.x + D.r.w / 2, cy = D.r.y + D.r.h / 2; let a = D.a + Math.atan2(p.y - cy, p.x - cx) - Math.atan2(D.p.y - cy, D.p.x - cx); if (e.shiftKey) a = Math.round(a / (Math.PI / 12)) * Math.PI / 12; this.a = a; }
+    else { const R = D.r, cx = R.x + R.w / 2, cy = R.y + R.h / 2; if (!this.a) p = snapPoint(p, e); const c = Math.cos(-this.a), s = Math.sin(-this.a), X = p.x - cx, Y = p.y - cy, l = { x: cx + X * c - Y * s, y: cy + X * s + Y * c }; let x0 = R.x, y0 = R.y, x1 = R.x + R.w, y1 = R.y + R.h; if (D.k.L) x0 = Math.min(l.x, x1 - 1); if (D.k.R) x1 = Math.max(l.x, x0 + 1); if (D.k.T) y0 = Math.min(l.y, y1 - 1); if (D.k.B) y1 = Math.max(l.y, y0 + 1); if (e.altKey) { const mx = cx * 2, my = cy * 2; if (D.k.L) x1 = mx - x0; if (D.k.R) x0 = mx - x1; if (D.k.T) y1 = my - y0; if (D.k.B) y0 = my - y1; } const k = q || (e.shiftKey ? R.w / R.h : 0); if (k) { let w = x1 - x0, hh = y1 - y0; if ((D.k.L || D.k.R) && (!(D.k.T || D.k.B) || w / hh > k)) hh = w / k; else w = hh * k; if (D.k.L) x0 = x1 - w; else x1 = x0 + w; if (D.k.T) y0 = y1 - hh; else y1 = y0 + hh; }
+      const nx = (x0 + x1) / 2 - cx, ny = (y0 + y1) / 2 - cy, ca = Math.cos(this.a), sa = Math.sin(this.a), ncx = cx + nx * ca - ny * sa, ncy = cy + nx * sa + ny * ca; this.r = { x: ncx - (x1 - x0) / 2, y: ncy - (y1 - y0) / 2, w: x1 - x0, h: y1 - y0 }; } requestRender(); updateStatus();
   },
-  shapeSelectTool('marquee', 'Zaznaczenie prostokątne', 'M', 'marquee', 'rect'),
-  shapeSelectTool('ellipse', 'Zaznaczenie eliptyczne', 'M', 'ellipse', 'ellipse'),
-  shapeSelectTool('lasso', 'Lasso', 'L', 'lasso', 'lasso'),
-  {
-    id: 'wand', name: 'Różdżka (zaznacz kolor)', key: 'W', icon: 'wand', cursor: 'crosshair',
-    hint: 'Kliknij, aby zaznaczyć obszar o podobnym kolorze. Shift = dodaj, Alt = odejmij',
-    options: bar => bar.append(selModeSeg('wand'), sep(), optSlider('wand', 'tolerance', 'Tolerancja', 0, 255), optCheck('wand', 'contiguous', 'Ciągły'), optCheck('wand', 'allLayers', 'Wszystkie warstwy')),
-    down(p, e) {
-      const d = App.cur;
-      const x = Math.floor(p.x), y = Math.floor(p.y);
-      if (x < 0 || y < 0 || x >= d.width || y >= d.height) return;
-      const o = TO.wand;
-      const bits = floodMask(sampleSource(d, o.allLayers), x, y, o.tolerance, o.contiguous);
-      combineSelection(d, maskFromBits(bits, d.width, d.height), selMode('wand', e));
-    },
+  up() { const D = this.drag; this.drag = null; App.snapLines = []; if (D && D.k === 'line') { this.straight = false; let a = Math.atan2(D.q.y - D.p.y, D.q.x - D.p.x); a -= Math.round(a / (Math.PI / 2)) * Math.PI / 2; if (Math.hypot(D.q.x - D.p.x, D.q.y - D.p.y) > 5) { this.a = a; const d = App.cur, W = d.width, H = d.height, c = Math.abs(Math.cos(a)), s = Math.abs(Math.sin(a)), k = Math.min(W / (W * c + H * s), H / (W * s + H * c)); this.r = { x: W / 2 - W * k / 2, y: H / 2 - H * k / 2, w: W * k, h: H * k }; this.touched = true; } } if (D && D.k === 'new' && (this.r.w < 3 || this.r.h < 3)) this.enter(); requestRender(); },
+  apply() { const r = this.r; if (!r || !this.touched) { return; } this.r = null; const o = TO.crop, q = this.a, cx = r.x + r.w / 2, cy = r.y + r.h / 2; applyCrop2(cx, cy, r.w, r.h, q, o.del); this.enter(); },
+  dbl() { this.apply(); }, cancel() { this.r = null; this.drag = null; this.straight = false; }, keydown(e) { if (e.key === 'Enter') { this.apply(); return true; } if (e.key === 'Escape') { this.enter(); this.r && !App.cur.selBounds; requestRender(); return true; } return false; }, status() { return this.r ? `${Math.round(this.r.w)} × ${Math.round(this.r.h)}${this.a ? ' ∠ ' + (this.a * 180 / Math.PI).toFixed(1) + '°' : ''}` : ''; },
+  overlay(g, z) { const d = App.cur; if (!this.r || this.doc !== d) { if (App.tool === this) this.enter(); if (!this.r) return; } const r = this.r, cx = r.x + r.w / 2, cy = r.y + r.h / 2, P = new Path2D(), far = Math.max(d.width, d.height) * 20; P.rect(-far, -far, far * 2, far * 2); const q = new Path2D(); q.rect(r.x, r.y, r.w, r.h); P.addPath(q, new DOMMatrix().translate(cx, cy).rotate(this.a * 180 / Math.PI).translate(-cx, -cy)); g.fillStyle = 'rgba(0,0,0,.5)'; if (this.touched) g.fill(P, 'evenodd'); g.save(); g.translate(cx, cy); g.rotate(this.a); g.translate(-cx, -cy); g.lineWidth = 1 / z; g.strokeStyle = '#fff'; g.strokeRect(r.x, r.y, r.w, r.h); g.strokeStyle = 'rgba(255,255,255,.45)'; g.beginPath(); const t = TO.crop.grid, vs = t === 'thirds' ? [1 / 3, 2 / 3] : t === 'gold' ? [0.382, 0.618] : t === 'grid' ? [.1, .2, .3, .4, .5, .6, .7, .8, .9] : []; vs.forEach(v => { g.moveTo(r.x + r.w * v, r.y); g.lineTo(r.x + r.w * v, r.y + r.h); g.moveTo(r.x, r.y + r.h * v); g.lineTo(r.x + r.w, r.y + r.h * v); }); if (t === 'diag') { const m = Math.min(r.w, r.h); [[0, 0, 1, 1], [1, 0, -1, 1], [0, 1, 1, -1], [1, 1, -1, -1]].forEach(([a, b, u, v]) => { g.moveTo(r.x + r.w * a, r.y + r.h * b); g.lineTo(r.x + r.w * a + u * m, r.y + r.h * b + v * m); }); } if (this.touched) g.stroke(); g.lineWidth = 3 / z; g.strokeStyle = '#fff'; const s = Math.min(16 / z, r.w / 3, r.h / 3); g.beginPath(); [[0, 0, 1, 1], [1, 0, -1, 1], [0, 1, 1, -1], [1, 1, -1, -1]].forEach(([a, b, u, v]) => { const X = r.x + r.w * a, Y = r.y + r.h * b; g.moveTo(X + u * s, Y); g.lineTo(X, Y); g.lineTo(X, Y + v * s); }); [[.5, 0, 1, 0], [.5, 1, 1, 0], [0, .5, 0, 1], [1, .5, 0, 1]].forEach(([a, b, u, v]) => { const X = r.x + r.w * a, Y = r.y + r.h * b; g.moveTo(X - u * s / 2, Y - v * s / 2); g.lineTo(X + u * s / 2, Y + v * s / 2); }); g.stroke(); g.restore(); if (this.drag && this.drag.k === 'line') { g.beginPath(); g.moveTo(this.drag.p.x, this.drag.p.y); g.lineTo(this.drag.q.x, this.drag.q.y); g.lineWidth = 1 / z; dashStroke(g, z); } },
+};
+function applyCrop2(cx, cy, w, hh, a, del) { const o = TO.crop; let W = Math.round(w), H = Math.round(hh); void o; W = Math.max(1, W); H = Math.max(1, H); docAction('Kadrowanie', d => { const M = a ? mat3mul(T3(W / 2, H / 2), mat3mul(R3(-a), T3(-cx, -cy))) : T3(-Math.round(cx - w / 2), -Math.round(cy - hh / 2)); docXform(d, M, W, H, { noExt: del }); }); fitView(); }
+const PCROP = { id: 'pcrop', name: 'Kadrowanie w perspektywie', key: 'C', icon: 'pcrop', cursor: 'crosshair', hint: 'Kliknij cztery rogi obiektu (np. kartki, budynku). Potem Enter', q: [], i: -1,
+  options(bar) { bar.append(hint('Zaznacz 4 rogi, przeciągnij by poprawić'), h('span', { class: 'grow' }), ...okCancel(() => this.cancel(), () => this.apply())); }, down(p) { const t = 10 / App.cur.zoom; this.i = this.q.findIndex(a => Math.hypot(a.x - p.x, a.y - p.y) < t); if (this.i < 0 && this.q.length < 4) { this.q.push(p); this.i = this.q.length - 1; } requestRender(); }, move(p) { if (this.i >= 0) { this.q[this.i] = p; requestRender(); } }, up() { this.i = -1; }, cancel() { this.q = []; requestRender(); }, keydown(e) { if (e.key === 'Enter') { this.apply(); return true; } if (e.key === 'Escape') { this.cancel(); return true; } return false; }, dbl() { if (this.q.length === 4) this.apply(); },
+  apply() { if (this.q.length < 4) { toast('Wskaż cztery rogi', 'warn'); return; } let q = this.q.slice(); const c = { x: q.reduce((s, a) => s + a.x, 0) / 4, y: q.reduce((s, a) => s + a.y, 0) / 4 }; q.sort((a, b) => Math.atan2(a.y - c.y, a.x - c.x) - Math.atan2(b.y - c.y, b.x - c.x)); let k = 0; q.forEach((a, i) => { if (a.x + a.y < q[k].x + q[k].y) k = i; }); q = [...q.slice(k), ...q.slice(0, k)]; const D = (a, b) => Math.hypot(a.x - b.x, a.y - b.y), W = Math.max(1, Math.round(Math.max(D(q[0], q[1]), D(q[3], q[2])))), H = Math.max(1, Math.round(Math.max(D(q[0], q[3]), D(q[1], q[2])))); this.q = []; docAction('Kadrowanie w perspektywie', d => docXform(d, mat3inv(rectToQuad({ x: 0, y: 0, w: W, h: H }, q)), W, H, { noExt: true })); fitView(); },
+  overlay(g, z) { if (!this.q.length) return; g.beginPath(); this.q.forEach((a, i) => (i ? g.lineTo(a.x, a.y) : g.moveTo(a.x, a.y))); if (this.q.length === 4) g.closePath(); else if (App.hover) g.lineTo(App.hover.x, App.hover.y); g.lineWidth = 1 / z; dashStroke(g, z); this.q.forEach(a => { g.fillStyle = '#fff'; g.fillRect(a.x - 4 / z, a.y - 4 / z, 8 / z, 8 / z); g.strokeStyle = '#000'; g.strokeRect(a.x - 4 / z, a.y - 4 / z, 8 / z, 8 / z); }); } };
+
+/* ---- Kroplomierz, linijka ---- */
+const EYE = {
+  id: 'eyedrop', name: 'Kroplomierz', key: 'I', icon: 'eyedrop', cursor: 'crosshair', hint: 'Kliknij, aby pobrać kolor pierwszego planu. Alt = kolor tła',
+  options: bar => bar.append(optSelect('eyedrop', 'sample', 'Próbka', [[1, 'Punkt'], [3, 'Średnia 3 × 3'], [5, 'Średnia 5 × 5'], [11, 'Średnia 11 × 11'], [31, 'Średnia 31 × 31'], [51, 'Średnia 51 × 51']]), optCheck('eyedrop', 'allLayers', 'Wszystkie warstwy')),
+  sampleAt(p) { const d = App.cur; if (!d || !inDoc(d, p)) return null; const n = TO.eyedrop.sample | 0 || 1, r = n >> 1, L = activeLayer(d), src = TO.eyedrop.allLayers || L.group || L.adj ? (ensureComposite(d), d.composite) : L.canvas, a = src.getContext('2d').getImageData((p.x | 0) - r, (p.y | 0) - r, n, n).data; let R = 0, G = 0, B = 0, A = 0; for (let i = 0; i < a.length; i += 4) { R += a[i] * a[i + 3]; G += a[i + 1] * a[i + 3]; B += a[i + 2] * a[i + 3]; A += a[i + 3]; } return A ? rgbToHex(R / A, G / A, B / A) : null; },
+  pick(p, e) { const c = this.sampleAt(p); this.cur = c; if (!c) return; if (e.altKey) setBg(c); else setFg(c); },
+  down(p, e) { this.old = e.altKey ? App.bg : App.fg; this.pick(p, e); requestRender(); }, move(p, e) { this.pick(p, e); requestRender(); }, up() { this.old = null; if (App.addSwatch) App.addSwatch(App.fg); requestRender(); },
+  overlay(g, z) { if (!this.old || !App.hover) return; const { x, y } = App.hover, r = 34 / z, w = 12 / z; g.lineWidth = w; g.beginPath(); g.arc(x, y, r, Math.PI, 0); g.strokeStyle = this.cur || '#888'; g.stroke(); g.beginPath(); g.arc(x, y, r, 0, Math.PI); g.strokeStyle = this.old; g.stroke(); g.lineWidth = 3 / z; g.strokeStyle = '#999'; g.beginPath(); g.arc(x, y, r + w * 0.7, 0, 7); g.stroke(); },
+};
+const RULER = {
+  id: 'ruler', name: 'Miarka', key: 'I', icon: 'ruler', cursor: 'crosshair', hint: 'Przeciągnij, aby zmierzyć odległość i kąt. Shift = co 45°', a: null, b: null, drag: null,
+  options(bar) { this.lab = h('span', { class: 'opt-hint' }); bar.append(this.lab, sep(), optBtn('Wyprostuj obraz', () => { if (!this.a) { toast('Najpierw narysuj linię', 'warn'); return; } let a = this.ang(); a -= Math.round(a / (Math.PI / 2)) * Math.PI / 2; this.a = null; if (a) ImageOps.rotate(-a * 180 / Math.PI); this.show(); }), optBtn('Wyczyść', () => { this.a = null; this.show(); requestRender(); })); this.show(); },
+  ang() { return Math.atan2(this.b.y - this.a.y, this.b.x - this.a.x); }, show() { if (this.lab) { if (!this.a) this.lab.textContent = 'X: –  Y: –  S: –  W: –  K: –  D1: –'; else { const w = this.b.x - this.a.x, hh = this.b.y - this.a.y; this.lab.textContent = `X: ${this.a.x.toFixed(0)}  Y: ${this.a.y.toFixed(0)}  S: ${w.toFixed(0)}  W: ${hh.toFixed(0)}  K: ${(-this.ang() * 180 / Math.PI).toFixed(1)}°  D1: ${Math.hypot(w, hh).toFixed(1)} px`; } } App.rulerAngle = this.a ? -this.ang() : 0; },
+  down(p) { const t = 8 / App.cur.zoom, n = q => q && Math.hypot(q.x - p.x, q.y - p.y) < t; if (n(this.a)) this.drag = 'a'; else if (n(this.b) && this.a) this.drag = 'b'; else { this.a = p; this.b = p; this.drag = 'b'; } }, move(p, e) { if (!this.drag) return; if (e.shiftKey) p = snap45(this.drag === 'b' ? this.a : this.b, p); this[this.drag] = p; this.show(); requestRender(); }, up() { this.drag = null; if (this.a && Math.hypot(this.a.x - this.b.x, this.a.y - this.b.y) < 1) this.a = null; this.show(); requestRender(); },
+  overlay(g, z) { if (!this.a) return; g.beginPath(); g.moveTo(this.a.x, this.a.y); g.lineTo(this.b.x, this.b.y); [this.a, this.b].forEach(q => { const s = 5 / z; g.moveTo(q.x - s, q.y); g.lineTo(q.x + s, q.y); g.moveTo(q.x, q.y - s); g.lineTo(q.x, q.y + s); }); g.lineWidth = 3 / z; g.strokeStyle = '#fff'; g.stroke(); g.lineWidth = 1 / z; g.strokeStyle = '#000'; g.stroke(); },
+};
+
+/* ---- Różdżka, wiadro, magiczna gumka, gradient ---- */
+const WAND = {
+  id: 'wand', name: 'Różdżka', key: 'W', icon: 'wand', cursor: 'crosshair', sel: true, hint: 'Kliknij kolor, aby zaznaczyć podobny obszar. Shift = dodaj, Alt = odejmij',
+  options: bar => bar.append(selModeSeg('wand'), sep(), optSelect('wand', 'sample', 'Próbka', [[1, 'Punkt'], [3, '3 × 3'], [5, '5 × 5'], [11, '11 × 11']]), optSlider('wand', 'tolerance', 'Tolerancja', 0, 255), optCheck('wand', 'aa', 'Wygładzanie'), optCheck('wand', 'contiguous', 'Przyległe'), optCheck('wand', 'allLayers', 'Wszystkie warstwy'), optBtn('Zaznacz obiekt', () => SelectOps.subject()), refineBtn()),
+  down(p, e) { const d = App.cur, mode = selMode('wand', e); if (!inDoc(d, p)) { if (mode === 'new') deselect(); return; } const o = TO.wand, img = sampleSource(d, o.allLayers), x = p.x | 0, y = p.y | 0; let ref = null; if (o.sample > 1) { const r = o.sample >> 1, s = [0, 0, 0, 0]; let n = 0; for (let j = Math.max(0, y - r); j <= Math.min(d.height - 1, y + r); j++) for (let i = Math.max(0, x - r); i <= Math.min(d.width - 1, x + r); i++) { for (let c = 0; c < 4; c++) s[c] += img.data[(j * d.width + i) * 4 + c]; n++; } ref = s.map(v => v / n); } let m = maskFromBits(floodMask(img, x, y, o.tolerance, o.contiguous, ref), d.width, d.height); if (o.aa) m = antialiasMask(m); combineSelection(d, m, mode, 'Różdżka'); },
+};
+const FILL = {
+  id: 'fill', name: 'Wiadro z farbą', key: 'G', icon: 'fill', cursor: 'crosshair', hint: 'Kliknij, aby wypełnić podobny obszar. Alt = kroplomierz',
+  options(bar) { bar.append(optSelect('fill', 'src', '', [['fg', 'Pierwszy plan'], ['pat', 'Wzorek']], refreshOptions)); if (TO.fill.src === 'pat') bar.append(optSelect('fill', 'pattern', 'Wzorek', PATTERNS.map((p, i) => [i, p.name]))); bar.append(optMode('fill'), optSlider('fill', 'opacity', 'Krycie', 1, 100, 1, '%'), optSlider('fill', 'tolerance', 'Tolerancja', 0, 255), optCheck('fill', 'aa', 'Wygładzanie'), optCheck('fill', 'contiguous', 'Przyległe'), optCheck('fill', 'allLayers', 'Wszystkie warstwy')); },
+  down(p, e) { const d = App.cur, o = TO.fill; if (e.altKey) { EYE.pick(p, { altKey: false }); return; } if (!inDoc(d, p)) return; const L = activeLayer(d); if (L && L.fillc && !d.editMask) { LayerOps.fillWith(App.fg); return; } const T = editTarget(); if (!T) return; if (d.sel && d.sel.getContext('2d').getImageData(p.x | 0, p.y | 0, 1, 1).data[3] < 10) return; let m = maskFromBits(floodMask(o.allLayers && T.kind === 'layer' ? getData(flatten(d)) : getData(T.canvas), p.x | 0, p.y | 0, o.tolerance, o.contiguous), d.width, d.height); if (o.aa) m = resizeAlpha(antialiasMask(m), 0.4); pixelAction('Wiadro z farbą', null, g => { const t = m, tg = t.getContext('2d'); resetCtx(tg); tg.globalCompositeOperation = 'source-in'; tg.fillStyle = o.src === 'pat' ? patternFill(tg, o.pattern) : App.fg; tg.fillRect(0, 0, d.width, d.height); if (d.sel && T.kind !== 'quick') { tg.globalCompositeOperation = 'destination-in'; tg.drawImage(d.sel, 0, 0); } blendDraw(g, t, o.mode, o.opacity / 100, { x: 0, y: 0, w: d.width, h: d.height }); }); },
+};
+const MAGICE = {
+  id: 'magice', name: 'Magiczna gumka', key: 'E', icon: 'magice', cursor: 'crosshair', hint: 'Kliknij kolor, aby usunąć go z warstwy', options: bar => bar.append(optSlider('magice', 'tolerance', 'Tolerancja', 0, 255), optCheck('magice', 'aa', 'Wygładzanie'), optCheck('magice', 'contiguous', 'Przyległe'), optCheck('magice', 'allLayers', 'Wszystkie warstwy'), optSlider('magice', 'opacity', 'Krycie', 1, 100, 1, '%')),
+  down(p) { const d = App.cur, o = TO.magice, T = editTarget(); if (!T || T.kind !== 'layer' || !inDoc(d, p)) return; let m = maskFromBits(floodMask(o.allLayers ? getData(flatten(d)) : getData(T.canvas), p.x | 0, p.y | 0, o.tolerance, o.contiguous), d.width, d.height); if (o.aa) m = antialiasMask(m); if (d.sel) { const g = m.getContext('2d'); resetCtx(g); g.globalCompositeOperation = 'destination-in'; g.drawImage(d.sel, 0, 0); } pixelAction('Magiczna gumka', null, g => { g.globalAlpha = o.opacity / 100; g.globalCompositeOperation = 'destination-out'; g.drawImage(m, 0, 0); }); },
+};
+const curGrad = () => TO.gradient.grad || gradPreset(TO.gradient.preset);
+const GRAD = {
+  id: 'gradient', name: 'Gradient', key: 'G', icon: 'gradient', cursor: 'crosshair', hint: 'Przeciągnij od początku do końca przejścia. Shift = kąt co 45°, Alt = kroplomierz', st: null,
+  options(bar) {
+    const o = TO.gradient, b = h('button', { class: 'grad-btn', title: 'Kliknij, aby edytować gradient', onclick: () => gradientEditor(curGrad(), g => { o.grad = g; saveToolOptions(); refreshOptions(); }) }); b.style.backgroundImage = gradCss(curGrad());
+    const a = h('button', { class: 'dd', title: 'Wybierz gradient', onclick: () => { const r = b.getBoundingClientRect(); popover(h('div', { class: 'grad-grid' }, GRADIENTS.map((x, i) => { const q = h('button', { title: x[0] || x.name || '', onclick: () => { o.preset = i; o.grad = null; saveToolOptions(); refreshOptions(); closePopover(); } }); q.style.backgroundImage = gradCss(gradPreset(i)); return q; })), r.left, r.bottom + 4); } }, '▾');
+    bar.append(b, a, sep(), optSeg('gradient', 'type', [['linear', icon('glin', 15), 'Gradient liniowy'], ['radial', icon('grad2', 15), 'Gradient radialny'], ['angle', icon('gang', 15), 'Gradient kątowy'], ['reflected', icon('gref', 15), 'Gradient odbity'], ['diamond', icon('gdia', 15), 'Gradient rombowy']]), optMode('gradient'), optSlider('gradient', 'opacity', 'Krycie', 1, 100, 1, '%'), optCheck('gradient', 'reverse', 'Odwróć'));
   },
-  {
-    id: 'crop', name: 'Kadrowanie', key: 'C', icon: 'crop', cursor: 'crosshair',
-    hint: 'Zaznacz obszar kadru, potem Enter lub „Zastosuj”. Esc – anuluj',
-    rect: null, drag: null,
+  down(p, e) { if (e.altKey) { EYE.pick(p, { altKey: false }); return; } const T = editTarget(); if (T) this.st = { a: p, b: p, T }; }, move(p, e) { const s = this.st; if (!s) return; s.b = e.shiftKey ? snap45(s.a, p) : p; s.dirty = true; requestRender(); },
+  paint() { const { T, a, b } = this.st, o = TO.gradient, d = T.d, t = newCanvas(d.width, d.height), g = t.getContext('2d'); paintGradient(g, d.width, d.height, o.type, curGrad(), a, b, o.reverse); resetCtx(g); if (d.sel && T.kind !== 'quick') { g.globalCompositeOperation = 'destination-in'; g.drawImage(d.sel, 0, 0); } const c = cloneCanvas(T.canvas); if (T.L && T.L.lockA && T.kind === 'layer') { resetCtx(g); g.globalCompositeOperation = 'destination-in'; g.drawImage(T.canvas, 0, 0); } blendDraw(c.getContext('2d'), t, o.mode, o.opacity / 100, { x: 0, y: 0, w: d.width, h: d.height }); return c; },
+  up() { const s = this.st; if (!s) return; s.dirty = false; const ok = Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y) >= 1; s.T.d.live = null; if (ok) commitTarget(s.T, 'Gradient', this.paint()); else markDirty(); this.st = null; }, cancel() { if (this.st) { this.st.T.d.live = null; this.st = null; markDirty(); return 'handled'; } }, keydown(e) { if (e.key === 'Escape' && this.st) { this.cancel(); return true; } },
+  overlay(g, z) { const s = this.st; if (!s) return; g.beginPath(); g.moveTo(s.a.x, s.a.y); g.lineTo(s.b.x, s.b.y); g.lineWidth = 3 / z; g.strokeStyle = 'rgba(0,0,0,.6)'; g.stroke(); g.lineWidth = 1 / z; g.strokeStyle = '#fff'; g.stroke(); [s.a, s.b].forEach(q => { g.beginPath(); g.arc(q.x, q.y, 4 / z, 0, 7); g.fillStyle = '#fff'; g.fill(); g.strokeStyle = '#000'; g.stroke(); }); },
+};
+App.preRender.push(() => { const s = GRAD.st; if (!s || !s.dirty) return; s.dirty = false; s.T.d.live = { kind: s.T.kind, layerId: s.T.L && s.T.L.id, mode: 'replace', canvas: GRAD.paint() }; markDirty(s.T.d); });
+
+/* ---- Łatka i czerwone oczy ---- */
+const PATCHLASSO = lassoTool('patch', 'Łatka', 'free');
+const PATCH = Object.assign({}, PATCHLASSO, {
+  id: 'patch', key: 'J', icon: 'patch', drag: null, hint: 'Obrysuj skazę, a potem przeciągnij zaznaczenie na czysty fragment', options: bar => bar.append(selModeSeg('patch'), sep(), optSeg('patch', 'fill', [['src', 'Źródło', 'Naprawia zaznaczenie pikselami spod miejsca przeciągnięcia'], ['dst', 'Cel', 'Kopiuje zaznaczenie w nowe miejsce']])),
+  down(p, e) { const d = App.cur; if (d.sel && inDoc(d, p) && !e.shiftKey && !e.altKey && d.sel.getContext('2d').getImageData(p.x | 0, p.y | 0, 1, 1).data[3] > 100) { const T = editTarget(); if (T && T.kind === 'layer') this.drag = { p, T, dx: 0, dy: 0 }; return; } PATCHLASSO.down(p, e); },
+  move(p, e, q) { const D = this.drag; if (!D) { PATCHLASSO.move(p, e, q); return; } D.dx = Math.round(p.x - D.p.x); D.dy = Math.round(p.y - D.p.y); const d = App.cur; d.selOffset = { x: D.dx, y: D.dy }; if (TO.patch.fill === 'src') { const c = newCanvas(d.width, d.height), g = c.getContext('2d'); g.drawImage(D.T.canvas, -D.dx, -D.dy); g.globalCompositeOperation = 'destination-in'; g.drawImage(d.sel, 0, 0); d.live = { mode: 'above', layerId: D.T.L.id, canvas: c }; markDirty(d); } else { const c = newCanvas(d.width, d.height); c.getContext('2d').drawImage(maskedCopy(D.T.canvas, d), D.dx, D.dy); d.live = { mode: 'above', layerId: D.T.L.id, canvas: c }; markDirty(d); } },
+  async up() { const D = this.drag; if (!D) { PATCHLASSO.up(); return; } this.drag = null; const d = App.cur; d.live = null; d.selOffset = null; markDirty(d); if (!D.dx && !D.dy) return; busy(true, 'Łatanie…'); await nextFrame(); try { const src = newCanvas(d.width, d.height), k = TO.patch.fill === 'src' ? -1 : 1; src.getContext('2d').drawImage(D.T.canvas, k * D.dx, k * D.dy); let m = d.sel; if (k > 0) { m = newCanvas(d.width, d.height); m.getContext('2d').drawImage(d.sel, D.dx, D.dy); } commitTarget(D.T, 'Łatka', healInto(D.T.canvas, src, m)); } finally { busy(false); } },
+});
+const REDEYE = {
+  id: 'redeye', name: 'Czerwone oczy', key: 'J', icon: 'redeye', cursor: 'crosshair', hint: 'Kliknij czerwoną źrenicę', options: bar => bar.append(optSlider('redeye', 'size', 'Rozmiar źrenicy', 1, 100, 1, '%'), optSlider('redeye', 'dark', 'Przyciemnienie', 1, 100, 1, '%')),
+  down(p) { const T = editTarget(); if (!T || T.kind !== 'layer') return; const d = T.d, R = Math.max(12, Math.min(d.width, d.height) * 0.12 * TO.redeye.size / 50), img = getData(T.canvas), a = img.data, W = d.width, H = d.height, red = i => a[i + 3] > 0 && a[i] > 60 && a[i] > Math.max(a[i + 1], a[i + 2]) * 1.45; let s = -1, bd = 1e9; for (let y = Math.max(0, p.y - R | 0); y < Math.min(H, p.y + R); y++) for (let x = Math.max(0, p.x - R | 0); x < Math.min(W, p.x + R); x++) { const q = Math.hypot(x - p.x, y - p.y); if (q < bd && q < R / 3 && red((y * W + x) * 4)) { bd = q; s = y * W + x; } } if (s < 0) { toast('Nie znaleziono czerwonej źrenicy w tym miejscu', 'warn'); return; }
+    const m = new Uint8Array(W * H), st = [s]; m[s] = 1; while (st.length) { const i = st.pop(), x = i % W, y = i / W | 0; [x ? i - 1 : -1, x < W - 1 ? i + 1 : -1, i - W, i + W].forEach(j => { if (j >= 0 && j < m.length && !m[j] && red(j * 4) && Math.hypot(j % W - p.x, (j / W | 0) - p.y) < R) { m[j] = 1; st.push(j); } }); void y; } const k = antialiasMask(maskFromBits(m, W, H)), km = getData(k).data, f = 1 - TO.redeye.dark / 100 * 0.75; for (let i = 0; i < m.length; i++) { const w = km[i * 4 + 3] / 255; if (!w) continue; const v = (a[i * 4 + 1] + a[i * 4 + 2]) / 2 * f; for (let c = 0; c < 3; c++) a[i * 4 + c] += (v - a[i * 4 + c]) * w; } commitTarget(T, 'Czerwone oczy', dataToCanvas(img)); },
+};
+
+/* ===== Ścieżki ===== */
+function pathCtx(d = App.cur) { const L = activeLayer(d); if (L && L.shape && !d.work) return { subs: L.shape.subs, layer: true, set(s) { const l = activeLayer(d); l.shape = Object.assign({}, l.shape, { subs: s, live: null }); rebuildLayer(l, d.width, d.height); } }; return { subs: d.work || [], set(s) { d.work = s.length ? s : null; } }; }
+const PATH = { sel: null, multi: new Set() }; // sel = {s,i}
+const PATH_TOOLS = new Set(['pen', 'fpen', 'addanchor', 'delanchor', 'convert', 'psel', 'dsel', 'transform']);
+function drawPathOverlay(g, z, d) {
+  if (TRANSFORM.st && TRANSFORM.st.kind === 'path') return; const t = App.tool && App.tool.id, on = PATH_TOOLS.has(t), L = activeLayer(d), subs = d.work || (on && L && L.shape ? L.shape.subs : null); if (!subs) return;
+  g.beginPath(); tracePath(g, subs); g.lineWidth = 3 / z; g.strokeStyle = 'rgba(255,255,255,.75)'; g.stroke(); g.lineWidth = 1 / z; g.strokeStyle = '#2d6fe0'; g.stroke(); if (!on || t === 'transform') return;
+  const s = 6 / z; subs.forEach((S, si) => S.pts.forEach((p, i) => { const act = PATH.multi.has(si + ':' + i); if (act && t !== 'psel') { [[p.ix, p.iy], [p.ox, p.oy]].forEach(([x, y]) => { if (x === p.x && y === p.y) return; g.beginPath(); g.moveTo(p.x, p.y); g.lineTo(x, y); g.stroke(); g.beginPath(); g.arc(x, y, 3 / z, 0, 7); g.fillStyle = '#2d6fe0'; g.fill(); }); } g.fillStyle = act ? '#2d6fe0' : '#fff'; g.fillRect(p.x - s / 2, p.y - s / 2, s, s); g.strokeRect(p.x - s / 2, p.y - s / 2, s, s); }));
+}
+const bez = (a, b, t) => { const u = 1 - t, q = u * u * u, w = 3 * u * u * t, e = 3 * u * t * t, r = t * t * t; return { x: q * a.x + w * a.ox + e * b.ix + r * b.x, y: q * a.y + w * a.oy + e * b.iy + r * b.y }; };
+function pathHit(subs, p, tol) { // {k:'pt'|'in'|'out'|'seg', s, i, t}
+  for (let s = 0; s < subs.length; s++) for (let i = 0; i < subs[s].pts.length; i++) { if (!PATH.multi.has(s + ':' + i)) continue; const q = subs[s].pts[i]; if ((q.ox !== q.x || q.oy !== q.y) && Math.hypot(q.ox - p.x, q.oy - p.y) < tol) return { k: 'out', s, i }; if ((q.ix !== q.x || q.iy !== q.y) && Math.hypot(q.ix - p.x, q.iy - p.y) < tol) return { k: 'in', s, i }; }
+  for (let s = 0; s < subs.length; s++) for (let i = 0; i < subs[s].pts.length; i++) { const q = subs[s].pts[i]; if (Math.hypot(q.x - p.x, q.y - p.y) < tol) return { k: 'pt', s, i }; }
+  let best = null; subs.forEach((S, s) => { const n = S.pts.length; for (let i = 0; i < (S.closed ? n : n - 1); i++) for (let k = 1; k < 40; k++) { const q = bez(S.pts[i], S.pts[(i + 1) % n], k / 40), D = Math.hypot(q.x - p.x, q.y - p.y); if (D < tol && (!best || D < best.D)) best = { k: 'seg', s, i, t: k / 40, D }; } }); return best;
+}
+function splitSeg(S, i, t) { const n = S.pts.length, a = S.pts[i], b = S.pts[(i + 1) % n], L = (p, q) => ({ x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t }), p0 = a, p1 = { x: a.ox, y: a.oy }, p2 = { x: b.ix, y: b.iy }, p3 = b, q0 = L(p0, p1), q1 = L(p1, p2), q2 = L(p2, p3), r0 = L(q0, q1), r1 = L(q1, q2), m = L(r0, r1), straight = p1.x === a.x && p1.y === a.y && p2.x === b.x && p2.y === b.y; if (straight) S.pts.splice(i + 1, 0, pt0(m.x, m.y)); else { a.ox = q0.x; a.oy = q0.y; b.ix = q2.x; b.iy = q2.y; S.pts.splice(i + 1, 0, { x: m.x, y: m.y, ix: r0.x, iy: r0.y, ox: r1.x, oy: r1.y }); } }
+function pathEdit(name, fn) { const d = App.cur, before = snap(d), C = pathCtx(d), s = cloneSubs(C.subs); fn(s); C.set(s.filter(x => x.pts.length)); pushState(d, name, before); }
+const shapeStyle = o => ({ fill: o.fillOn ? App.fg : null, stroke: o.strokeOn ? o.stroke : null, width: o.width });
+function shapeLayerFrom(subs, o = TO.shape, name = 'Kształt', live = null) { docAction(name, d => { const L = createLayer(d.width, d.height, name + ' ' + (d.shapeN = (d.shapeN || 0) + 1)); L.shape = Object.assign({ subs, live }, shapeStyle(Object.assign({ fillOn: true }, o))); rebuildLayer(L, d.width, d.height); d.work = null; insertLayer(d, L, d.activeId); }); }
+const PEN = {
+  id: 'pen', name: 'Pióro', key: 'P', icon: 'pen', cursor: 'crosshair', hint: 'Klik = punkt narożny, przeciągnięcie = krzywa. Klik w pierwszy punkt zamyka ścieżkę. Esc kończy, Alt = konwersja punktu, Ctrl = zaznaczanie bezpośrednie', cur: -1, drag: null,
+  options: bar => bar.append(optSeg('pen', 'mode', [['shape', 'Kształt'], ['path', 'Ścieżka']]), sep(), ...pathButtons(), optCheck('pen', 'auto', 'Automatyczne dodawanie/usuwanie')),
+  down(p, e) {
+    const d = App.cur, tol = 7 / d.zoom; if (e.ctrlKey) { this.ds = true; DSEL.down(p, e); return; } if (!d.work || !d.work[this.cur] || d.work[this.cur].closed) this.cur = -1; const C = pathCtx(d), H = pathHit(C.subs, p, tol), before = snap(d); if (!H || H.k !== 'pt') p = snapPoint(p, e);
+    if (H && e.altKey && H.k !== 'seg') { this.ds = true; CONVERT.down(p, e); return; }
+    if (H && H.k === 'pt' && this.cur >= 0 && H.s === this.cur && H.i === 0 && C.subs[H.s].pts.length > 1) { const s = cloneSubs(C.subs); s[H.s].closed = true; C.set(s); this.drag = { s, si: H.s, i: 0, C, before, close: true, name: 'Zamknięcie ścieżki' }; requestRender(); return; }
+    if (H && this.cur < 0 && !C.layer && H.k === 'pt' && !C.subs[H.s].closed && (H.i === 0 || H.i === C.subs[H.s].pts.length - 1)) { const s = cloneSubs(C.subs); if (H.i === 0 && s[H.s].pts.length > 1) { s[H.s].pts.reverse(); s[H.s].pts.forEach(q => { [q.ix, q.iy, q.ox, q.oy] = [q.ox, q.oy, q.ix, q.iy]; }); } C.set(s); this.cur = H.s; PATH.multi = new Set([H.s + ':' + (s[H.s].pts.length - 1)]); requestRender(); return; }
+    if (H && TO.pen.auto && (this.cur < 0 || H.s !== this.cur || H.i !== C.subs[H.s].pts.length - 1)) { if (H.k === 'pt') { pathEdit('Usunięcie punktu kontrolnego', s => s[H.s].pts.splice(H.i, 1)); return; } if (H.k === 'seg') { pathEdit('Dodanie punktu kontrolnego', s => splitSeg(s[H.s], H.i, H.t)); PATH.multi = new Set([H.s + ':' + (H.i + 1)]); return; } }
+    const W = { set(s) { d.work = s; } }, s = cloneSubs(d.work || []); if (this.cur < 0) { s.push({ closed: false, pts: [] }); this.cur = s.length - 1; } const S = s[this.cur]; if (e.shiftKey && S.pts.length) p = snap45(S.pts[S.pts.length - 1], p); S.pts.push(pt0(p.x, p.y)); W.set(s); PATH.multi = new Set([this.cur + ':' + (S.pts.length - 1)]); this.drag = { s, si: this.cur, i: S.pts.length - 1, C: W, before, name: 'Nowy punkt kontrolny' }; requestRender();
+  },
+  move(p, e) { if (this.ds) { (DSEL.st ? DSEL : CONVERT).move(p, e); return; } const D = this.drag; if (!D) return; const q = D.s[D.si].pts[D.i]; if (e.shiftKey) p = snap45(q, p); q.ox = p.x; q.oy = p.y; if (!e.altKey) { q.ix = 2 * q.x - p.x; q.iy = 2 * q.y - p.y; } if (D.close && !e.altKey) { q.ox = 2 * q.x - (2 * q.x - p.x); } D.C.set(D.s); requestRender(); },
+  up() { if (this.ds) { this.ds = false; (DSEL.st ? DSEL : CONVERT).up(); return; } const D = this.drag; if (!D) return; this.drag = null; App.snapLines = []; pushState(App.cur, D.name, D.before); if (D.close) { this.cur = -1; if (TO.pen.mode === 'shape') shapeLayerFrom(App.cur.work, TO.shape); } }, end() { this.cur = -1; PATH.multi = new Set(); requestRender(); },
+  keydown(e) { if (e.key === 'Escape' || e.key === 'Enter') { if (this.cur < 0 && e.key === 'Escape' && App.cur.work) { docAction('Ukrycie ścieżki', d => { d.work = null; }); return true; } this.end(); return true; } if ((e.key === 'Delete' || e.key === 'Backspace') && App.cur.work) { DSEL.del(); this.cur = -1; return true; } return false; }, cancel() { this.drag = null; },
+  overlay(g, z) { const d = App.cur, S = this.cur >= 0 && d.work && d.work[this.cur]; if (!S || !App.hover || this.drag || S.closed || !S.pts.length) return; const a = S.pts[S.pts.length - 1]; g.beginPath(); g.moveTo(a.x, a.y); g.quadraticCurveTo(a.ox, a.oy, App.hover.x, App.hover.y); g.strokeStyle = 'rgba(45,111,224,.8)'; g.lineWidth = 1 / z; g.stroke(); },
+};
+const FPEN = { id: 'fpen', name: 'Pióro dowolne', key: 'P', icon: 'fpen', cursor: 'crosshair', hint: 'Rysuj odręcznie – powstanie ścieżka', options: bar => bar.append(optSeg('fpen', 'mode', [['shape', 'Kształt'], ['path', 'Ścieżka']]), sep(), ...pathButtons()), pts: null, down(p) { this.pts = [p]; }, move(p, e, pts) { if (this.pts) { pts.forEach(q => this.pts.push(q.p)); requestRender(); } }, up() { const P = this.pts; this.pts = null; if (!P || P.length < 3) return; const cl = Math.hypot(P[0].x - P[P.length - 1].x, P[0].y - P[P.length - 1].y) < 12 / App.cur.zoom, S = smoothSub(simplify(P, 1.5 / Math.min(1, App.cur.zoom)), cl); if (TO.fpen.mode === 'shape') shapeLayerFrom([S]); else docAction('Pióro dowolne', d => { d.work = [...(d.work || []), S]; }); }, cancel() { this.pts = null; }, overlay(g, z) { if (!this.pts) return; g.beginPath(); this.pts.forEach((q, i) => (i ? g.lineTo(q.x, q.y) : g.moveTo(q.x, q.y))); g.strokeStyle = '#2d6fe0'; g.lineWidth = 1.5 / z; g.stroke(); } };
+function simplify(P, tol) { if (P.length < 3) return P; const keep = new Uint8Array(P.length); keep[0] = keep[P.length - 1] = 1; const st = [[0, P.length - 1]]; while (st.length) { const [a, b] = st.pop(); let m = 0, k = -1; const A = P[a], B = P[b], l = Math.hypot(B.x - A.x, B.y - A.y); for (let i = a + 1; i < b; i++) { const D = l ? Math.abs((B.x - A.x) * (A.y - P[i].y) - (A.x - P[i].x) * (B.y - A.y)) / l : Math.hypot(P[i].x - A.x, P[i].y - A.y); if (D > m) { m = D; k = i; } } if (m > tol) { keep[k] = 1; st.push([a, k], [k, b]); } } return P.filter((_, i) => keep[i]); }
+function smoothSub(P, closed) { const n = P.length, pts = P.map((p, i) => { const a = P[i ? i - 1 : closed ? n - 1 : 0], b = P[i < n - 1 ? i + 1 : closed ? 0 : n - 1], q = pt0(p.x, p.y), u = { x: p.x - a.x, y: p.y - a.y }, v = { x: b.x - p.x, y: b.y - p.y }, lu = Math.hypot(u.x, u.y), lv = Math.hypot(v.x, v.y); if (!lu || !lv || (u.x * v.x + u.y * v.y) / (lu * lv) < 0.3) return q; const tx = (b.x - a.x), ty = (b.y - a.y), l = Math.hypot(tx, ty) || 1; q.ix = p.x - tx / l * lu / 3; q.iy = p.y - ty / l * lu / 3; q.ox = p.x + tx / l * lv / 3; q.oy = p.y + ty / l * lv / 3; return q; }); return { closed, pts }; }
+const ADDA = { id: 'addanchor', name: 'Dodaj punkt kontrolny', icon: 'addanchor', cursor: 'crosshair', hint: 'Kliknij odcinek ścieżki', options: bar => bar.append(...pathButtons()), down(p) { const H = pathHit(pathCtx().subs, p, 8 / App.cur.zoom); if (H && H.k === 'seg') pathEdit('Dodanie punktu kontrolnego', s => splitSeg(s[H.s], H.i, H.t)); } };
+const DELA = { id: 'delanchor', name: 'Usuń punkt kontrolny', icon: 'delanchor', cursor: 'crosshair', hint: 'Kliknij punkt ścieżki', options: bar => bar.append(...pathButtons()), down(p) { const H = pathHit(pathCtx().subs, p, 8 / App.cur.zoom); if (H && H.k === 'pt') pathEdit('Usunięcie punktu kontrolnego', s => s[H.s].pts.splice(H.i, 1)); } };
+const CONVERT = { id: 'convert', name: 'Konwertuj punkt', icon: 'convert', cursor: 'crosshair', hint: 'Klik = punkt narożny, przeciągnięcie = gładki. Przeciągnięcie uchwytu rozdziela uchwyty', st: null, options: bar => bar.append(...pathButtons()),
+  down(p) { const d = App.cur, C = pathCtx(d), H = pathHit(C.subs, p, 8 / d.zoom); if (!H || H.k === 'seg') return; const s = cloneSubs(C.subs), q = s[H.s].pts[H.i]; if (H.k === 'pt') { q.ix = q.ox = q.x; q.iy = q.oy = q.y; } PATH.multi = new Set([H.s + ':' + H.i]); this.st = { C, s, H, q, before: snap(d) }; C.set(s); markDirty(d); }, move(p) { const S = this.st; if (!S) return; const q = S.q; if (S.H.k === 'pt') { q.ox = p.x; q.oy = p.y; q.ix = 2 * q.x - p.x; q.iy = 2 * q.y - p.y; } else if (S.H.k === 'in') { q.ix = p.x; q.iy = p.y; } else { q.ox = p.x; q.oy = p.y; } S.C.set(S.s); markDirty(); }, up() { if (!this.st) return; pushState(App.cur, 'Konwersja punktu', this.st.before); this.st = null; } };
+const DSEL = { id: 'dsel', name: 'Zaznaczanie bezpośrednie', key: 'A', icon: 'dsel', cursor: 'default', hint: 'Przeciągaj punkty i uchwyty. Shift = zaznacz więcej, Delete = usuń', st: null, options: bar => bar.append(...pathButtons()),
+  down(p, e) { const d = App.cur, C = pathCtx(d), H = pathHit(C.subs, p, 7 / d.zoom); if (!H) { if (!e.shiftKey) PATH.multi = new Set(); this.st = { box: { a: p, b: p } }; requestRender(); return; } const id = H.s + ':' + H.i; if (H.k === 'pt') { if (e.shiftKey) { if (PATH.multi.has(id)) PATH.multi.delete(id); else PATH.multi.add(id); } else if (!PATH.multi.has(id)) PATH.multi = new Set([id]); } else if (H.k === 'seg') { const n = C.subs[H.s].pts.length; if (!PATH.multi.has(id)) PATH.multi = new Set([id, H.s + ':' + (H.i + 1) % n]); } this.st = { C, H, p, base: C.subs, before: snap(d), k: H.k === 'seg' ? 'pt' : H.k }; requestRender(); },
+  move(p, e) { const S = this.st; if (!S) return; if (S.box) { S.box.b = p; requestRender(); return; } let dx = p.x - S.p.x, dy = p.y - S.p.y; if (e.shiftKey) { if (Math.abs(dx) > Math.abs(dy)) dy = 0; else dx = 0; } const s = cloneSubs(S.base); if (S.k === 'pt') PATH.multi.forEach(k => { const [a, b] = k.split(':'), q = s[a] && s[a].pts[b]; if (q) ['x', 'ix', 'ox'].forEach(c => { q[c] += dx; }), ['y', 'iy', 'oy'].forEach(c => { q[c] += dy; }); }); else { const q = s[S.H.s].pts[S.H.i], o = S.k === 'in' ? ['ix', 'iy', 'ox', 'oy'] : ['ox', 'oy', 'ix', 'iy'], u = { x: q[o[0]] - q.x, y: q[o[1]] - q.y }, v = { x: q[o[2]] - q.x, y: q[o[3]] - q.y }, sm = Math.abs(u.x * v.y - u.y * v.x) < 0.02 * Math.hypot(u.x, u.y) * Math.hypot(v.x, v.y); q[o[0]] += dx; q[o[1]] += dy; if (sm && !e.altKey) { const l = Math.hypot(v.x, v.y), a = Math.atan2(q.y - q[o[1]], q.x - q[o[0]]); q[o[2]] = q.x + Math.cos(a) * l; q[o[3]] = q.y + Math.sin(a) * l; } } S.moved = true; S.C.set(s); markDirty(); },
+  up() { const S = this.st; this.st = null; if (!S) return; if (S.box) { const { a, b } = S.box, x0 = Math.min(a.x, b.x), x1 = Math.max(a.x, b.x), y0 = Math.min(a.y, b.y), y1 = Math.max(a.y, b.y); pathCtx().subs.forEach((s, si) => s.pts.forEach((q, i) => { if (q.x >= x0 && q.x <= x1 && q.y >= y0 && q.y <= y1) PATH.multi.add(si + ':' + i); })); requestRender(); return; } if (S.moved) pushState(App.cur, 'Edycja ścieżki', S.before); },
+  del() { if (!PATH.multi.size) return; const m = PATH.multi; PATH.multi = new Set(); pathEdit('Usunięcie punktów', s => s.forEach((S, si) => { S.pts = S.pts.filter((_, i) => !m.has(si + ':' + i)); })); }, keydown(e) { if (e.key === 'Delete' || e.key === 'Backspace') { this.del(); return true; } const a = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key]; if (a && PATH.multi.size) { const k = e.shiftKey ? 10 : 1; pathEdit('Przesunięcie punktów', s => PATH.multi.forEach(id => { const [x, y] = id.split(':'), q = s[x] && s[x].pts[y]; if (q) { q.x += a[0] * k; q.ix += a[0] * k; q.ox += a[0] * k; q.y += a[1] * k; q.iy += a[1] * k; q.oy += a[1] * k; } })); return true; } return false; },
+  overlay(g, z) { const b = this.st && this.st.box; if (!b) return; g.beginPath(); g.rect(Math.min(b.a.x, b.b.x), Math.min(b.a.y, b.b.y), Math.abs(b.b.x - b.a.x), Math.abs(b.b.y - b.a.y)); g.lineWidth = 1 / z; dashStroke(g, z); } };
+const PSEL = Object.assign({}, DSEL, { id: 'psel', name: 'Zaznaczanie ścieżek', icon: 'psel', hint: 'Klikaj i przeciągaj całe ścieżki. Alt = kopiuj, Delete = usuń', st: null,
+  down(p, e) { const d = App.cur, C = pathCtx(d); let H = pathHit(C.subs, p, 7 / d.zoom); if (!H) { const g = temp('hit', 1, 1).getContext('2d'); C.subs.forEach((s, i) => { g.beginPath(); tracePath(g, [s]); if (g.isPointInPath(p.x, p.y)) H = { s: i }; }); } if (!H) { if (!e.shiftKey) PATH.multi = new Set(); const L = pickLayerAt(d, p, true).find(l => l.shape); if (L && !d.work) { setActive(d, L.id); updateLayersPanel(); updateProps(); this.down(p, e); return; } this.st = { box: { a: p, b: p } }; requestRender(); return; } const own = [...PATH.multi].some(k => k.startsWith(H.s + ':')); if (!own && !e.shiftKey) PATH.multi = new Set(); const before = snap(d); let base = C.subs; if (e.altKey) { base = [...cloneSubs(base), cloneSubs([base[H.s]])[0]]; PATH.multi = new Set(); H = { s: base.length - 1 }; } base[H.s].pts.forEach((_, i) => PATH.multi.add(H.s + ':' + i)); this.st = { C, H, p, base, before, k: 'pt' }; requestRender(); } });
+
+function pathButtons() { return [optBtn('Zaznaczenie', () => pathToSelection(), 'Utwórz zaznaczenie ze ścieżki (Ctrl+Enter)'), optBtn('Maska', () => { const s = pathCtx().subs; if (!s.length) return; docAction('Maska ze ścieżki', d => { const L = activeLayer(d), m = newMask(d.width, d.height, '#000000'), g = m.getContext('2d'); g.fillStyle = '#fff'; g.beginPath(); tracePath(g, s); g.fill('evenodd'); L.mask = m; L.maskOn = true; d.work = null; }); }), optBtn('Kształt', () => { const d = App.cur; if (d.work) shapeLayerFrom(d.work); }), sep()]; }
+function pathToSelection(mode = 'new') { const d = App.cur, s = pathCtx(d).subs; if (!s.length) { toast('Brak ścieżki', 'warn'); return; } const m = newCanvas(d.width, d.height), g = m.getContext('2d'); g.fillStyle = '#fff'; g.beginPath(); tracePath(g, s); g.fill('evenodd'); if (d.work) { const before = snap(d); d.work = null; applySelection(d, m); pushState(d, 'Zaznaczenie ze ścieżki', before); } else combineSelection(d, m, mode, 'Zaznaczenie ze ścieżki'); }
+function selectionToPath(tol = 1.2) {
+  const d = App.cur; if (!d || !d.sel) { toast('Brak zaznaczenia', 'warn'); return; } const W = d.width, H = d.height, a = getData(d.sel).data, on = (x, y) => x >= 0 && y >= 0 && x < W && y < H && a[(y * W + x) * 4 + 3] > 127, E = new Map(), add = (x, y, X, Y) => { const k = y * (W + 1) + x; if (!E.has(k)) E.set(k, []); E.get(k).push([X, Y]); };
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (on(x, y)) { if (!on(x, y - 1)) add(x, y, x + 1, y); if (!on(x + 1, y)) add(x + 1, y, x + 1, y + 1); if (!on(x, y + 1)) add(x + 1, y + 1, x, y + 1); if (!on(x - 1, y)) add(x, y + 1, x, y); }
+  const subs = []; while (E.size) { const k0 = E.keys().next().value; let x = k0 % (W + 1), y = k0 / (W + 1) | 0; const P = [{ x, y }]; for (;;) { const k = y * (W + 1) + x, l = E.get(k); if (!l) break; const [X, Y] = l.pop(); if (!l.length) E.delete(k); x = X; y = Y; if (x === P[0].x && y === P[0].y) break; P.push({ x, y }); } if (P.length < 4) continue; const far = P.reduce((m, q, i) => (Math.hypot(q.x - P[0].x, q.y - P[0].y) > m[0] ? [Math.hypot(q.x - P[0].x, q.y - P[0].y), i] : m), [0, 0])[1], S = [...simplify(P.slice(0, far + 1), tol).slice(0, -1), ...simplify([...P.slice(far), P[0]], tol).slice(0, -1)]; subs.push(smoothSub(S, true)); }
+  docAction('Ścieżka z zaznaczenia', x => { x.work = subs; applySelection(x, null); });
+}
+function fillPath() { const s = pathCtx().subs; if (!s.length) return; pixelAction('Wypełnienie ścieżki', null, g => { g.fillStyle = App.fg; g.beginPath(); tracePath(g, s); g.fill('evenodd'); }); }
+function strokePath(kind = 'brush') { const s = pathCtx().subs; if (!s.length) return; const T = editTarget(); if (!T) return; const ev = { shiftKey: false, pointerType: 'mouse' }; let first = true; s.forEach(S => { const n = S.pts.length, P = []; for (let i = 0; i < (S.closed ? n : n - 1); i++) { const a = S.pts[i], b = S.pts[(i + 1) % n], m = Math.max(2, Math.ceil(Math.hypot(a.x - b.x, a.y - b.y) / 3)); for (let k = i ? 1 : 0; k <= m; k++) P.push(bez(a, b, k / m)); } if (!P.length) return; if (first) { const sm = TO[kind].smooth; if (!brushBegin(kind, P[0], ev)) return; BE.o.smooth = 0; void sm; first = false; } else { BE.last = P[0]; BE.rest = 0; dab(P[0].x, P[0].y, 1); } P.forEach(q => brushLine(q, 1)); }); if (!first) { BE.target = null; brushEnd(); } }
+
+/* ===== Kształty ===== */
+function shapeTool(id, name, ic) {
+  let st = null; const o = () => TO[id];
+  const make = () => { let { a, b } = st; if (id === 'line') return { subs: lineSubs(a, b, o().width, o().arrow) }; let x = Math.min(a.x, b.x), y = Math.min(a.y, b.y), w = Math.abs(b.x - a.x), hh = Math.abs(b.y - a.y); if (st.center) { w *= 2; hh *= 2; x = a.x - w / 2; y = a.y - hh / 2; } if (id === 'shape' || id === 'rrect') return { subs: rectSubs(x, y, w, hh, o().radius), live: { type: 'rect', x, y, w, h: hh, r: o().radius } }; if (id === 'ellipseS') return { subs: ellipseSubs(x, y, w, hh) }; if (id === 'triangle') return { subs: poly([[x + w / 2, y], [x + w, y + hh], [x, y + hh]]) }; if (id === 'polygon') return { subs: ngonSubs(x, y, w, hh, o().sides, o().star) }; return { subs: mapSubs(CUSTOM_SHAPES[o().shape][1](), (u, v) => ({ x: x + u * w, y: y + v * hh })) }; };
+  return {
+    id, name, key: 'U', icon: ic, cursor: 'crosshair', shapeTool: true, hint: 'Przeciągnij, aby narysować. Shift = proporcje, Alt = od środka. Klik = podaj wymiary',
     options(bar) {
-      bar.append(
-        h('button', { class: 'btn small primary', onclick: () => this.apply() }, 'Zastosuj (Enter)'),
-        h('button', { class: 'btn small', onclick: () => this.cancel() }, 'Anuluj (Esc)'),
-        sep(),
-        h('button', { class: 'btn small', onclick: () => { const d = App.cur; if (d && d.selBounds) { this.rect = Object.assign({}, d.selBounds); requestRender(); } } }, 'Kadr z zaznaczenia'),
-      );
+      const L = activeLayer(), act = L && L.shape, S = act || {}, up = (k, v, fin) => { if (k === 'fill') { if (v) setFg(v); o().fillOn = !!v; } else if (k === 'stroke') { if (v) o().stroke = v; o().strokeOn = !!v; } else o()[k] = v; saveToolOptions(); if (activeLayer() && activeLayer().shape) { liveEdit(d => { const l = activeLayer(d); l.shape = Object.assign({}, l.shape, { [k]: v }); rebuildLayer(l, d.width, d.height); }); if (fin) liveCommit('Właściwości kształtu'); } };
+      const col = (k, val, on) => { const c = h('input', { type: 'checkbox', checked: on }), i = h('input', { type: 'color', value: val || '#000000' }); c.addEventListener('change', () => up(k, c.checked ? i.value : null, true)); i.addEventListener('input', () => { c.checked = true; up(k, i.value); }); i.addEventListener('change', () => up(k, i.value, true)); return h('span', { class: 'opt-check' }, c, i); };
+      bar.append(optSeg(id, 'mode', [['shape', 'Kształt'], ['path', 'Ścieżka'], ['pixels', 'Piksele']]), sep(), h('span', { class: 'lbl' }, 'Wypełnienie:'), col('fill', act ? S.fill || App.fg : App.fg, act ? !!S.fill : o().fillOn)); if (id !== 'line') bar.append(h('span', { class: 'lbl' }, 'Obrys:'), col('stroke', act ? S.stroke || o().stroke : o().stroke, act ? !!S.stroke : o().strokeOn)); bar.append(scrubNum(id === 'line' ? 'Grubość:' : '', 0, 1000, 0.5, 'px', () => (act ? S.width : o().width), v => up('width', v, true)));
+      if (id === 'shape' || id === 'rrect') bar.append(scrubNum('Promień:', 0, 1000, 1, 'px', () => (act && S.live ? S.live.r : o().radius), v => { o().radius = v; saveToolOptions(); const l = activeLayer(); if (l && l.shape && l.shape.live) setShapeRadius(v, true); })); if (id === 'polygon') bar.append(optSlider(id, 'sides', 'Boki', 3, 100), optSlider(id, 'star', 'Promień gwiazdy', 5, 100, 1, '%')); if (id === 'line') bar.append(optCheck(id, 'arrow', 'Strzałka')); if (id === 'custom') bar.append(optSelect(id, 'shape', 'Kształt', Object.keys(CUSTOM_SHAPES).map(k => [k, CUSTOM_SHAPES[k][0]])));
     },
-    norm(r) { return { x: Math.min(r.x, r.x + r.w), y: Math.min(r.y, r.y + r.h), w: Math.abs(r.w), h: Math.abs(r.h) }; },
-    down(p) {
-      const d = App.cur;
-      const r = this.rect && this.norm(this.rect);
-      if (r && p.x > r.x && p.y > r.y && p.x < r.x + r.w && p.y < r.y + r.h) this.drag = { mode: 'move', start: p, orig: r };
-      else { this.rect = { x: clamp(p.x, 0, d.width), y: clamp(p.y, 0, d.height), w: 0, h: 0 }; this.drag = { mode: 'new' }; }
-    },
-    move(p) {
-      if (!this.drag) return;
-      const d = App.cur;
-      if (this.drag.mode === 'new') { this.rect.w = clamp(p.x, 0, d.width) - this.rect.x; this.rect.h = clamp(p.y, 0, d.height) - this.rect.y; }
-      else {
-        const o = this.drag.orig;
-        this.rect = { x: clamp(o.x + p.x - this.drag.start.x, 0, d.width - o.w), y: clamp(o.y + p.y - this.drag.start.y, 0, d.height - o.h), w: o.w, h: o.h };
-      }
-      requestRender();
-    },
-    up() { this.drag = null; if (this.rect) { const r = this.norm(this.rect); if (r.w < 2 || r.h < 2) this.rect = null; } requestRender(); },
-    apply() { if (!this.rect) return; const r = this.norm(this.rect); this.rect = null; applyCrop(r.x, r.y, r.w, r.h); },
-    cancel(commit) { if (commit) { this.rect = null; } else this.rect = null; requestRender(); },
-    keydown(e) { if (e.key === 'Enter' && this.rect) { this.apply(); return true; } return false; },
-    overlay(g, z) {
-      if (!this.rect) return;
-      const d = App.cur, r = this.norm(this.rect);
-      g.fillStyle = 'rgba(0,0,0,.55)';
-      g.beginPath(); g.rect(0, 0, d.width, d.height); g.rect(r.x, r.y + r.h, r.w, -r.h); g.fill('evenodd');
-      g.lineWidth = 1 / z; g.strokeStyle = '#fff'; g.strokeRect(r.x, r.y, r.w, r.h);
-      g.strokeStyle = 'rgba(255,255,255,.4)';
-      g.beginPath();
-      for (let i = 1; i < 3; i++) { g.moveTo(r.x + r.w * i / 3, r.y); g.lineTo(r.x + r.w * i / 3, r.y + r.h); g.moveTo(r.x, r.y + r.h * i / 3); g.lineTo(r.x + r.w, r.y + r.h * i / 3); }
-      g.stroke();
-      g.font = `${12 / z}px Segoe UI`; g.fillStyle = '#fff';
-      g.fillText(`${Math.round(r.w)} × ${Math.round(r.h)}`, r.x + 4 / z, r.y - 6 / z);
-    },
+    down(p, e) { p = snapPoint(p, e); st = { a: p, b: p }; }, move(p, e) { if (!st) return; if (App.spaceDown) { if (st.sp) { const dx = p.x - st.sp.x, dy = p.y - st.sp.y; ['a', 'b'].forEach(k => { st[k] = { x: st[k].x + dx, y: st[k].y + dy }; }); } st.sp = p; requestRender(); return; } st.sp = null; p = snapPoint(p, e); if (id === 'line') st.b = e.shiftKey ? snap45(st.a, p) : p; else { if (e.shiftKey) { const m = Math.max(Math.abs(p.x - st.a.x), Math.abs(p.y - st.a.y)); p = { x: st.a.x + (Math.sign(p.x - st.a.x) || 1) * m, y: st.a.y + (Math.sign(p.y - st.a.y) || 1) * m }; } st.b = p; st.center = e.altKey; } requestRender(); },
+    up() { App.snapLines = []; if (!st) return; if (Math.hypot(st.b.x - st.a.x, st.b.y - st.a.y) < 2) { const a = st.a; st = null; if (id !== 'line') { const w = h('input', { type: 'number', value: 100, min: 1 }), hh = h('input', { type: 'number', value: 100, min: 1 }); openModal({ title: name, width: 300, content: h('div', { class: 'form' }, h('div', { class: 'row' }, field('Szerokość (px)', w), field('Wysokość (px)', hh))), buttons: [{ label: 'Anuluj' }, { label: 'OK', primary: true, action: () => { st = { a, b: { x: a.x + (+w.value || 1), y: a.y + (+hh.value || 1) } }; this.finish(); } }] }); } return; } this.finish(); },
+    finish() { const m = make(); st = null; const O = o(); if (O.mode === 'path') docAction(name, d => { d.work = [...(d.work || []), ...m.subs]; }); else if (O.mode === 'pixels') pixelAction(name, null, (g, c) => { const d = App.cur, t = newCanvas(c.width, c.height), tg = t.getContext('2d'); drawShapeTo(tg, Object.assign({ subs: m.subs }, shapeStyle(id === 'line' ? { fillOn: true } : O))); if (d.sel) { resetCtx(tg); tg.globalCompositeOperation = 'destination-in'; tg.drawImage(d.sel, 0, 0); } g.drawImage(t, 0, 0); }); else shapeLayerFrom(m.subs, id === 'line' ? { fillOn: true, width: 0 } : O, id === 'custom' ? CUSTOM_SHAPES[O.shape][0] : name.replace(/^Narzędzie /, ''), m.live || null); },
+    cancel() { st = null; }, status() { return st ? `${Math.round(Math.abs(st.b.x - st.a.x) * (st.center ? 2 : 1))} × ${Math.round(Math.abs(st.b.y - st.a.y) * (st.center ? 2 : 1))}` : ''; },
+    overlay(g, z) { if (!st) return; const m = make(); g.save(); if (o().mode !== 'path') { g.globalAlpha = 0.85; drawShapeTo(g, Object.assign({ subs: m.subs }, shapeStyle(id === 'line' ? { fillOn: true } : o()))); } g.restore(); g.beginPath(); tracePath(g, m.subs); g.lineWidth = 1 / z; g.strokeStyle = '#2d6fe0'; g.stroke(); },
+  };
+}
+function setShapeRadius(r, fin) { liveEdit(d => { const l = activeLayer(d), v = Object.assign({}, l.shape.live, { r }); l.shape = Object.assign({}, l.shape, { live: v, subs: rectSubs(v.x, v.y, v.w, v.h, r) }); rebuildLayer(l, d.width, d.height); }); if (fin) liveCommit('Promień narożników'); }
+
+/* ===== Tekst na obrazie ===== */
+const FONTS_BASE = ['Segoe UI', 'Arial', 'Arial Black', 'Bahnschrift', 'Calibri', 'Cambria', 'Candara', 'Comic Sans MS', 'Consolas', 'Constantia', 'Corbel', 'Courier New', 'Franklin Gothic Medium', 'Gabriola', 'Georgia', 'Impact', 'Ink Free', 'Lucida Console', 'Lucida Sans Unicode', 'Palatino Linotype', 'Segoe Print', 'Segoe Script', 'Sitka', 'Tahoma', 'Times New Roman', 'Trebuchet MS', 'Verdana'];
+let _fonts = null;
+async function fontList() { if (_fonts) return _fonts; try { const f = await window.queryLocalFonts(); const s = [...new Set(f.map(x => x.family))].sort((a, b) => a.localeCompare(b, 'pl')); _fonts = s.length ? s : FONTS_BASE; } catch { _fonts = FONTS_BASE; } return _fonts; }
+function fontButton(get, set) {
+  const b = h('button', { class: 'font-btn', title: 'Rodzina fontów', onclick: async () => { const r = b.getBoundingClientRect(), list = h('div', { class: 'font-list' }), q = h('input', { type: 'text', placeholder: 'Szukaj fontu…' }), all = await fontList(), draw = () => { const s = q.value.toLowerCase(); list.innerHTML = ''; all.filter(f => f.toLowerCase().includes(s)).slice(0, 400).forEach(f => { const o = h('button', { class: f === get() ? 'on' : '', onclick: () => { set(f, true); b.textContent = f; b.style.fontFamily = `"${f}"`; closePopover(); } }, f); o.style.fontFamily = `"${f}","Segoe UI"`; list.append(o); }); }; q.addEventListener('input', draw); draw(); popover(h('div', { class: 'font-pop' }, q, list), r.left, r.bottom + 4); q.focus(); const on = $('.on', list); if (on) on.scrollIntoView({ block: 'center' }); } }, get()); b.style.fontFamily = `"${get()}"`; return b;
+}
+const WEIGHTS = [[100, 'Thin'], [200, 'ExtraLight'], [300, 'Light'], [400, 'Regular'], [500, 'Medium'], [600, 'Semibold'], [700, 'Bold'], [800, 'ExtraBold'], [900, 'Black']];
+const curText = () => { const L = activeLayer(); return L && L.text ? L.text : TO.text; };
+function setTextProp(k, v, fin) { const set = typeof k === 'object' ? k : { [k]: v }; Object.assign(TO.text, set); saveToolOptions(); const d = App.cur; if (!d) return; if (TXT.st) { TXT.apply(set); return; } if (!selectedLayers(d).some(l => l.text)) return; liveEdit(dd => selectedLayers(dd).forEach(l => { if (l.text && !l.locked) { l.text = Object.assign({}, l.text, set); rebuildLayer(l, dd.width, dd.height); } })); if (fin) liveCommit('Zmiana tekstu'); }
+const TXT = {
+  id: 'text', name: 'Tekst poziomy', key: 'T', icon: 'text', cursor: 'text', hint: 'Klik = tekst punktowy, przeciągnięcie = akapit w ramce. Ctrl+Enter lub ✓ zatwierdza, Esc anuluje, Ctrl+przeciągnij przesuwa', st: null, drag: null, ta: null,
+  options(bar) {
+    const t = curText(), al = h('div', { class: 'seg' }); [['left', 'txl', 'Do lewej'], ['center', 'txc', 'Wyśrodkuj'], ['right', 'txr', 'Do prawej']].forEach(([v, i, n]) => al.append(h('button', { class: t.align === v ? 'on' : '', title: n, html: icon(i, 15), onclick: () => { setTextProp('align', v, true); refreshOptions(); updateSidePanels(); } })));
+    const w = h('select', { title: 'Styl fontu' }, WEIGHTS.map(x => h('option', { value: x[0] }, x[1]))); w.value = t.weight; w.addEventListener('change', () => setTextProp('weight', +w.value, true)); const it = h('button', { class: 'icon-btn' + (t.italic ? ' on' : ''), title: 'Kursywa', html: '<i>I</i>', onclick: () => { setTextProp('italic', !curText().italic, true); it.classList.toggle('on'); } });
+    const c = h('input', { type: 'color', value: t === TO.text ? App.fg : t.color, title: 'Kolor tekstu' }); c.addEventListener('input', () => setTextProp('color', c.value)); c.addEventListener('change', () => { setTextProp('color', c.value, true); if (!TXT.st) setFg(c.value); });
+    bar.append(fontButton(() => curText().family, (f, x) => setTextProp('family', f, x)), w, it, sep(), scrubNum('Rozmiar:', 1, 2000, 0.5, 'px', () => curText().size, v => setTextProp('size', v, true)), al, c, sep(), optBtn('Znak', () => showPanel('char', true), 'Panel Znak i Akapit'), h('span', { class: 'grow' })); if (this.st) bar.append(...okCancel(() => this.end(false), () => this.end(true)));
   },
-  {
-    id: 'eyedrop', name: 'Kroplomierz', key: 'I', icon: 'eyedrop', cursor: 'crosshair',
-    hint: 'Kliknij, aby pobrać kolor pierwszoplanowy (Alt = kolor tła)',
-    options: bar => bar.append(optSelect('eyedrop', 'sample', 'Próbka', [[1, 'Punkt'], [3, '3×3'], [5, '5×5'], [11, '11×11']]), optCheck('eyedrop', 'allLayers', 'Wszystkie warstwy')),
-    pick(p, e) {
-      const d = App.cur;
-      const n = TO.eyedrop.sample | 0, half = (n - 1) >> 1;
-      const x = Math.floor(p.x) - half, y = Math.floor(p.y) - half;
-      if (p.x < 0 || p.y < 0 || p.x >= d.width || p.y >= d.height) return;
-      if (d.needsComposite) { composite(d); d.needsComposite = false; }
-      const src = TO.eyedrop.allLayers ? d.composite : activeLayer(d).canvas;
-      const data = src.getContext('2d').getImageData(x, y, n, n).data;
-      let r = 0, g = 0, b = 0, a = 0;
-      for (let i = 0; i < data.length; i += 4) { const w = data[i + 3]; r += data[i] * w; g += data[i + 1] * w; b += data[i + 2] * w; a += w; }
-      if (!a) return;
-      setColor(e.altKey ? 'bg' : 'fg', rgbToHex(r / a, g / a, b / a));
-    },
-    down(p, e) { this.pick(p, e); }, move(p, e) { this.pick(p, e); },
+  layer() { return this.st && layerById(this.st.d, this.st.id); }, loc(p, t = this.layer().text) { return mat3pt(mat3inv(t.m), p.x, p.y); },
+  find(d, p) { const t = 4 / d.zoom; for (let i = d.layers.length - 1; i >= 0; i--) { const L = d.layers[i]; if (!L.text || !layerShown(d, L) || L.locked) continue; const q = this.loc(p, L.text), b = textBox(L.text); if (q.x > b.x - t && q.x < b.x + b.w + t && q.y > b.y - t && q.y < b.y + b.h + t) return L; } return null; },
+  begin(d, L, isNew, before) { this.st = { d, id: L.id, isNew, before: before || snap(d) }; setActive(d, L.id); let a = this.ta; if (!a) { a = this.ta = h('textarea', { id: 'type-input', spellcheck: false }); document.body.append(a); a.addEventListener('input', () => { this.apply({ text: a.value }); }); ['select', 'keyup', 'click'].forEach(k => a.addEventListener(k, () => requestRender())); document.addEventListener('selectionchange', () => { if (this.st) { this.blink = Date.now(); requestRender(); } }); setInterval(() => { if (this.st) requestRender(); }, 500); } a.value = L.text.text; a.focus({ preventScroll: true }); updateLayersPanel(); refreshOptions(); updateSidePanels(); requestRender(); },
+  apply(set) { const L = this.layer(); if (!L) return; L.text = Object.assign({}, L.text, set); rebuildLayer(L, this.st.d.width, this.st.d.height); this.blink = Date.now(); markDirty(this.st.d); },
+  end(ok) {
+    const s = this.st; if (!s) return; const L = this.layer(); this.st = null; this.drag = null; this.ta.blur(); const d = s.d; App.snapLines = []; if (!ok || !L || (!L.text.text.trim() && s.isNew)) { restore(d, s.before); afterChange(d); refreshOptions(); return; }
+    if (this.mask) { const m = L.canvas; restore(d, s.before); this.mask = false; combineSelection(d, cloneCanvas(m), 'new', 'Maska tekstowa'); refreshOptions(); return; }
+    if (!L.text.text.trim()) { restore(d, s.before); docAction('Usunięcie tekstu', dd => { if (dd.layers.length > 1) dd.layers = dd.layers.filter(l => l.id !== s.id); }); refreshOptions(); return; }
+    const old = s.before.layers.find(l => l.id === s.id); if (!s.isNew && old && JSON.stringify(old.text) === JSON.stringify(L.text)) { restore(d, s.before); markDirty(d); refreshOptions(); return; } if (s.isNew || (old && old.name === textName(old.text.text))) L.name = textName(L.text.text); pushState(d, s.isNew ? 'Nowa warstwa tekstowa' : 'Edycja tekstu', s.before); refreshOptions();
   },
-  {
-    id: 'brush', name: 'Pędzel', key: 'B', icon: 'brush', cursor: 'none', hint: 'Maluj kolorem pierwszoplanowym',
-    options: brushOptions('brush'),
-    down(p, e) { brushBegin('brush', p, e); }, move(p, e, pts) { if (BE.active) pts.forEach(q => brushLine(q.p, q.pr)); requestRender(); },
-    up() { brushEnd(); }, overlay: brushOverlay('brush'), cancel() { brushEnd(); },
+  cancel(commit) { if (!this.st) return; this.end(!!commit); if (!commit) return 'handled'; },
+  caret(pos) { const ls = layoutText(this.layer().text); let l = ls[0]; ls.forEach(x => { if (pos >= x.from) l = x; }); return { l, x: l.x + (l.adv[Math.min(pos - l.from, l.n)] || 0), ls }; },
+  posAt(p) { const t = this.layer().text, q = this.loc(p), ls = layoutText(t), lead = t.leading || t.size * 1.2; let l = ls[0]; ls.forEach(x => { if (q.y > x.y - lead * 0.8) l = x; }); let b = 0; l.adv.forEach((a, i) => { if (Math.abs(l.x + a - q.x) < Math.abs(l.x + l.adv[b] - q.x)) b = i; }); return l.from + b; },
+  handle(p) { const t = this.st && this.layer().text; if (!t || !t.boxW) return null; const q = this.loc(p), k = 7 / this.st.d.zoom / Math.hypot(t.m[0], t.m[3]), X = Math.abs(q.x) < k ? 'l' : Math.abs(q.x - t.boxW) < k ? 'r' : '', Y = Math.abs(q.y) < k ? 't' : Math.abs(q.y - t.boxH) < k ? 'b' : ''; return (X || Y) && q.x > -k && q.x < t.boxW + k && q.y > -k && q.y < t.boxH + k ? X + Y : null; },
+  hoverCursor(p, e) { if (this.st && e && e.ctrlKey) return 'move'; const k = this.handle(p); return k ? { l: 'ew-resize', r: 'ew-resize', t: 'ns-resize', b: 'ns-resize', lt: 'nwse-resize', rb: 'nwse-resize', rt: 'nesw-resize', lb: 'nesw-resize' }[k] : 'text'; },
+  down(p, e) {
+    const d = App.cur; if (this.st) { const L = this.layer(), k = this.handle(p); if (k) { this.drag = { k, t: L.text, q: this.loc(p) }; return; } if (e.ctrlKey) { this.drag = { k: 'move', p, m: L.text.m }; return; } const q = this.loc(p), b = textBox(L.text), T = 20 / d.zoom; if (q.x > b.x - T && q.x < b.x + b.w + T && q.y > b.y - T && q.y < b.y + b.h + T) { const i = this.posAt(p); if (e.shiftKey) this.ta.setSelectionRange(Math.min(this.ta.selectionStart, i), Math.max(this.ta.selectionEnd, i)); else this.ta.setSelectionRange(i, i); this.drag = { k: 'sel', i }; requestRender(); return; } this.end(true); return; }
+    const L = this.mask ? null : this.find(d, p); if (L && !e.shiftKey) { this.begin(d, L, false); const i = this.posAt(p); this.ta.setSelectionRange(i, i); this.drag = { k: 'sel', i }; return; } this.drag = { k: 'new', a: snapPoint(p, e), b: p };
   },
-  {
-    id: 'eraser', name: 'Gumka', key: 'E', icon: 'eraser', cursor: 'none', hint: 'Wymazuj do przezroczystości',
-    options: brushOptions('eraser'),
-    down(p, e) { brushBegin('eraser', p, e); }, move(p, e, pts) { if (BE.active) pts.forEach(q => brushLine(q.p, q.pr)); requestRender(); },
-    up() { brushEnd(); }, overlay: brushOverlay('eraser'), cancel() { brushEnd(); },
+  move(p) { const D = this.drag; if (!D) return; if (D.k === 'sel') { const i = this.posAt(p); this.ta.setSelectionRange(Math.min(D.i, i), Math.max(D.i, i)); } else if (D.k === 'new') D.b = p; else if (D.k === 'move') this.apply({ m: mat3mul(T3(p.x - D.p.x, p.y - D.p.y), D.m) }); else { const t = D.t, q = this.loc(p, t), dx = q.x - D.q.x, dy = q.y - D.q.y; let x = 0, y = 0, w = t.boxW, hh = t.boxH; if (D.k.includes('r')) w += dx; if (D.k.includes('b')) hh += dy; if (D.k.includes('l')) { x = Math.min(dx, w - 10); w -= x; } if (D.k.includes('t')) { y = Math.min(dy, hh - 10); hh -= y; } this.apply({ boxW: Math.max(10, w), boxH: Math.max(10, hh), m: mat3mul(t.m, T3(x, y)) }); } requestRender(); },
+  up() {
+    const D = this.drag; this.drag = null; App.snapLines = []; if (this.st) this.ta.focus({ preventScroll: true }); if (!D || D.k !== 'new') return; const d = App.cur, w = Math.abs(D.b.x - D.a.x), hh = Math.abs(D.b.y - D.a.y), box = w > 8 / d.zoom && hh > 8 / d.zoom, before = snap(d), L = createLayer(d.width, d.height, 'Tekst');
+    L.text = Object.assign({}, TEXT_DEF, TO.text, { text: '', color: App.fg, boxW: 0, boxH: 0, m: T3(D.a.x, D.a.y) }); if (box) Object.assign(L.text, { boxW: w, boxH: hh, m: T3(Math.min(D.a.x, D.b.x), Math.min(D.a.y, D.b.y)) }); if (L.text.align === 'justify' && !box) L.text.align = 'left'; insertLayer(d, L, d.activeId); this.begin(d, L, true, before);
   },
-  {
-    id: 'clone', name: 'Stempel (klonowanie)', key: 'S', icon: 'clone', cursor: 'none', hint: 'Alt+klik wybiera źródło, potem maluj',
-    options: brushOptions('clone'),
-    down(p, e) {
-      if (e.altKey) { cloneState.src = { x: p.x, y: p.y }; cloneState.offset = null; toast('Ustawiono źródło klonowania'); requestRender(); return; }
-      brushBegin('clone', p, e);
-    },
-    move(p, e, pts) { if (BE.active) pts.forEach(q => brushLine(q.p, q.pr)); requestRender(); },
-    up() { brushEnd(); }, overlay: brushOverlay('clone'), cancel() { brushEnd(); },
+  dbl(p) { if (!this.st) return; const s = this.ta.value, i = this.posAt(p); let a = i, b = i; const w = c => c && /[\p{L}\p{N}_]/u.test(c); while (a > 0 && w(s[a - 1])) a--; while (b < s.length && w(s[b])) b++; this.ta.setSelectionRange(a, b); requestRender(); },
+  onKey(e) { if (e.key === 'Escape') { e.preventDefault(); this.end(false); return true; } if ((e.key === 'Enter' && e.ctrlKey) || e.code === 'NumpadEnter') { e.preventDefault(); this.end(true); return true; } if (e.ctrlKey && e.shiftKey && (e.key === '>' || e.key === '.' || e.key === '<' || e.key === ',')) { e.preventDefault(); setTextProp('size', Math.max(1, curText().size + (e.key === '>' || e.key === '.' ? 2 : -2))); refreshOptions(); return true; } if (e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) { e.preventDefault(); setTextProp('tracking', curText().tracking + (e.key === 'ArrowRight' ? 20 : -20)); updateSidePanels(); return true; } if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) { e.preventDefault(); const t = curText(); setTextProp('leading', Math.max(1, Math.round((t.leading || t.size * 1.2) + (e.key === 'ArrowDown' ? 2 : -2)))); updateSidePanels(); return true; } if (['ArrowUp', 'ArrowDown'].includes(e.key) && !e.ctrlKey) { const n = this.ta, back = n.selectionDirection === 'backward', pos = back ? n.selectionStart : n.selectionEnd, c = this.caret(pos), i = c.ls.indexOf(c.l) + (e.key === 'ArrowUp' ? -1 : 1), l = c.ls[i]; e.preventDefault(); const to = l ? l.from + l.adv.reduce((b, a, k) => (Math.abs(l.x + a - c.x) < Math.abs(l.x + l.adv[b] - c.x) ? k : b), 0) : i < 0 ? 0 : n.value.length; if (e.shiftKey) { const an = back ? n.selectionEnd : n.selectionStart; n.setSelectionRange(Math.min(an, to), Math.max(an, to), to < an ? 'backward' : 'forward'); } else n.setSelectionRange(to, to); requestRender(); return true; } return false; },
+  overlay(g, z) {
+    const D = this.drag; if (D && D.k === 'new') { g.beginPath(); g.rect(Math.min(D.a.x, D.b.x), Math.min(D.a.y, D.b.y), Math.abs(D.b.x - D.a.x), Math.abs(D.b.y - D.a.y)); g.lineWidth = 1 / z; dashStroke(g, z); } if (!this.st) return; const L = this.layer(); if (!L) return; const t = L.text, k = 1 / z / Math.hypot(t.m[0], t.m[3]), a = this.ta.selectionStart, b = this.ta.selectionEnd, up = t.size * t.sy / 100 * 0.93, dn = t.size * t.sy / 100 * 0.25; g.save(); g.transform(t.m[0], t.m[3], t.m[1], t.m[4], t.m[2], t.m[5]); const ls = layoutText(t);
+    if (b > a) { g.fillStyle = 'rgba(60,130,255,.4)'; ls.forEach(l => { const s = Math.max(a, l.from), e = Math.min(b, l.from + l.n); if (e < s || s > l.from + l.n) return; const x0 = l.x + l.adv[s - l.from], x1 = l.x + l.adv[e - l.from] + (b > l.from + l.n ? t.size * 0.2 : 0); g.fillRect(x0, l.y - up, x1 - x0, up + dn); }); } else if ((Date.now() - (this.blink || 0)) % 1000 < 550) { const c = this.caret(a); g.fillStyle = '#000'; g.fillRect(c.x - k, c.l.y - up, 2 * k, up + dn); g.fillStyle = '#fff'; g.fillRect(c.x, c.l.y - up, k, up + dn); }
+    g.lineWidth = k; g.strokeStyle = '#1473e6'; if (t.boxW) { g.strokeRect(0, 0, t.boxW, t.boxH); [[0, 0], [.5, 0], [1, 0], [0, .5], [1, .5], [0, 1], [.5, 1], [1, 1]].forEach(([u, v]) => { g.fillStyle = '#fff'; g.fillRect(u * t.boxW - 3 * k, v * t.boxH - 3 * k, 6 * k, 6 * k); g.strokeRect(u * t.boxW - 3 * k, v * t.boxH - 3 * k, 6 * k, 6 * k); }); if (ls.length && ls[ls.length - 1].y > t.boxH) { g.strokeStyle = '#e03030'; g.beginPath(); g.moveTo(t.boxW - 5 * k, t.boxH); g.lineTo(t.boxW + 5 * k, t.boxH); g.moveTo(t.boxW, t.boxH - 5 * k); g.lineTo(t.boxW, t.boxH + 5 * k); g.stroke(); } } else { g.beginPath(); ls.forEach(l => { g.moveTo(l.x, l.y + 2 * k); g.lineTo(l.x + Math.max(l.w, 4 * k), l.y + 2 * k); }); g.stroke(); } g.restore();
   },
-  {
-    id: 'fill', name: 'Wiadro z farbą', key: 'G', icon: 'fill', cursor: 'crosshair', hint: 'Kliknij, aby wypełnić obszar kolorem',
-    options: bar => bar.append(optSlider('fill', 'tolerance', 'Tolerancja', 0, 255), optSlider('fill', 'opacity', 'Krycie', 1, 100, 1, '%'), optCheck('fill', 'contiguous', 'Ciągły'), optCheck('fill', 'allLayers', 'Wszystkie warstwy')),
-    down(p) {
-      const d = App.cur;
-      const L = editableLayer();
-      if (!L) return;
-      const x = Math.floor(p.x), y = Math.floor(p.y);
-      if (x < 0 || y < 0 || x >= d.width || y >= d.height) return;
-      const o = TO.fill;
-      const bits = floodMask(sampleSource(d, o.allLayers), x, y, o.tolerance, o.contiguous);
-      const fc = newCanvas(d.width, d.height);
-      const img = new ImageData(d.width, d.height);
-      const { r, g, b } = hexToRgb(App.fg);
-      const u = new Uint32Array(img.data.buffer);
-      const px = (255 << 24) | (b << 16) | (g << 8) | r;
-      for (let i = 0; i < bits.length; i++) if (bits[i]) u[i] = px;
-      putData(fc, img);
-      const src = maskedCopy(fc, d);
-      pixelAction('Wypełnienie', L, gg => { gg.globalAlpha = o.opacity / 100; gg.drawImage(src, 0, 0); });
-    },
+};
+const TXTMASK = Object.assign(Object.create(TXT), { id: 'textmask', name: 'Maska tekstu poziomego', icon: 'textmask' });
+['down', 'move', 'up', 'dbl', 'cancel', 'overlay', 'hoverCursor', 'options'].forEach(k => { TXTMASK[k] = function (...a) { if (k === 'down' && !TXT.st) TXT.mask = true; return TXT[k](...a); }; });
+TXTMASK.leave = () => { if (!TXT.st) TXT.mask = false; }; TXT.enter = () => { if (!TXT.st) TXT.mask = false; };
+
+/* ===== Nawigacja ===== */
+const viewBtns = bar => bar.append(optBtn('100%', () => setZoom(1), 'Ctrl+1'), optBtn('Dopasuj do ekranu', () => fitView(), 'Ctrl+0'), optBtn('Wypełnij ekran', () => fitView(App.cur, false, true)));
+const HAND = { id: 'hand', name: 'Rączka', key: 'H', icon: 'hand', cursor: 'grab', hint: 'Przeciągnij, aby przesunąć widok (też: Spacja + przeciąganie). Dwuklik na narzędziu = dopasuj', options: viewBtns, down(p, e) { startPan(e); } };
+const ROT = { id: 'rotate', name: 'Obrót widoku', key: 'R', icon: 'rotatev', cursor: 'grab', hint: 'Obraca tylko widok, nie obraz. Shift = co 15°, Esc = wyprostuj', st: null, options(bar) { bar.append(scrubNum('Kąt obrotu:', -180, 180, 1, '°', () => Math.round((App.cur ? App.cur.rot : 0) * 180 / Math.PI), v => setRotation(v * Math.PI / 180)), optBtn('Wyzeruj widok', () => { setRotation(0); refreshOptions(); })); }, down(p, e) { const d = App.cur, r = view.canvas.getBoundingClientRect(), c = { x: r.left + r.width / 2, y: r.top + r.height / 2 }; this.st = { c, a: Math.atan2(e.clientY - c.y, e.clientX - c.x), r: d.rot }; }, move(p, e) { const s = this.st; if (!s) return; let a = s.r + Math.atan2(e.clientY - s.c.y, e.clientX - s.c.x) - s.a; if (e.shiftKey) a = Math.round(a / (Math.PI / 12)) * Math.PI / 12; setRotation(Math.atan2(Math.sin(a), Math.cos(a))); }, up() { this.st = null; refreshOptions(); }, keydown(e) { if (e.key === 'Escape') { setRotation(0); refreshOptions(); return true; } } };
+const ZOOM = { id: 'zoom', name: 'Lupka', key: 'Z', icon: 'zoom', cursor: 'zoom-in', hint: 'Klik = powiększ, Alt+klik = pomniejsz, przeciąganie w bok = płynne powiększanie', st: null, options(bar) { bar.append(optSeg('zoom', 'dir', [[1, icon('zoom', 15), 'Powiększ'], [-1, icon('zoomout', 15), 'Pomniejsz']])); viewBtns(bar); }, hoverCursor: () => ((TO.zoom.dir > 0) !== App.altDown ? 'zoom-in' : 'zoom-out'), down(p, e) { const r = view.canvas.getBoundingClientRect(); this.st = { x: e.clientX, z: App.cur.zoom, sx: e.clientX - r.left, sy: e.clientY - r.top }; }, move(p, e) { const s = this.st; if (!s) return; const k = e.clientX - s.x; if (Math.abs(k) > 3) s.m = true; if (s.m) setZoom(s.z * Math.exp(k / 150), s.sx, s.sy); }, up(p, e) { const s = this.st; this.st = null; if (s && !s.m) zoomStep((TO.zoom.dir > 0) !== e.altKey ? 1 : -1, s.sx, s.sy); } };
+const MOVE = {
+  id: 'move', name: 'Przesunięcie', key: 'V', icon: 'move', cursor: 'default', hint: 'Przeciągnij warstwę. Alt = kopia, Shift = w linii prostej, Ctrl = odwraca auto-zaznaczanie', options(bar) { bar.append(optCheck('move', 'autoSelect', 'Auto-zaznaczanie:'), optSelect('move', 'asGroup', '', [['false', 'Warstwa'], ['true', 'Grupa']]), optCheck('move', 'controls', 'Pokaż kontrolki przekształcania'), sep(), ...alignBtns(), optIcon('dh', 'Rozłóż poziomo', () => LayerOps.distribute('h')), optIcon('dv', 'Rozłóż pionowo', () => LayerOps.distribute('v'))); },
+  hoverCursor(p) { const k = guideAt(App.cur, p); return k ? (k.k === 'v' ? 'col-resize' : 'row-resize') : App.altDown ? 'copy' : 'move'; },
+  down(p, e) {
+    const d = App.cur, G = guideAt(d, p); if (G) { GD.start(G.k, G.i); return; } if (TO.move.controls && !d.sel) { const b = unionBounds(affectedLayers(d).filter(l => !l.group && !l.adj && !l.fillc).map(l => fullBounds(l, d))), t = 8 / d.zoom; if (b && [[0, 0], [.5, 0], [1, 0], [0, .5], [1, .5], [0, 1], [.5, 1], [1, 1]].some(([u, v]) => Math.hypot(b.x + b.w * u - p.x, b.y + b.h * v - p.y) < t)) { TRANSFORM.start(); if (TRANSFORM.st) TRANSFORM.down(p, e); return; } }
+    const au = TO.move.autoSelect !== e.ctrlKey, inSel = d.sel && inDoc(d, p) && d.sel.getContext('2d').getImageData(p.x | 0, p.y | 0, 1, 1).data[3] > 100; if (au && !inSel) { let L = pickLayerAt(d, p); if (L) { if (String(TO.move.asGroup) === 'true') while (L.parent != null) L = layerById(d, L.parent); const in2 = affectedLayers(d).some(l => l.id === L.id); if (e.shiftKey) setActive(d, L.id, 'toggle'); else if (!in2) setActive(d, L.id); updateLayersPanel(); updateProps(); updateSidePanels(); } }
+    if (moveBegin(e.altKey)) MV.st.p = p;
   },
-  {
-    id: 'gradient', name: 'Gradient', key: 'G', icon: 'gradient', cursor: 'crosshair', hint: 'Przeciągnij, aby narysować gradient',
-    options: bar => bar.append(
-      optSelect('gradient', 'type', 'Typ', [['linear', 'Liniowy'], ['radial', 'Radialny']]),
-      optSelect('gradient', 'mode', 'Kolory', [['fgbg', 'Pierwszy plan → tło'], ['fgtr', 'Pierwszy plan → przezroczysty']]),
-      optSlider('gradient', 'opacity', 'Krycie', 1, 100, 1, '%')),
-    down(p) {
-      const L = editableLayer();
-      if (!L) return;
-      const d = App.cur;
-      this.st = { L, a: p, b: p, live: temp('gradLive', d.width, d.height) };
-      d.live = { layerId: L.id, canvas: this.st.live, mode: 'replace' };
-      this.draw();
-    },
-    draw() {
-      const st = this.st, d = App.cur, o = TO.gradient;
-      const gc = temp('gradTmp', d.width, d.height), g = gc.getContext('2d');
-      let grd;
-      if (o.type === 'linear') grd = g.createLinearGradient(st.a.x, st.a.y, st.b.x, st.b.y);
-      else grd = g.createRadialGradient(st.a.x, st.a.y, 0, st.a.x, st.a.y, Math.max(1, Math.hypot(st.b.x - st.a.x, st.b.y - st.a.y)));
-      const c1 = hexToRgb(App.fg), c2 = o.mode === 'fgbg' ? hexToRgb(App.bg) : c1;
-      grd.addColorStop(0, `rgba(${c1.r},${c1.g},${c1.b},1)`);
-      grd.addColorStop(1, `rgba(${c2.r},${c2.g},${c2.b},${o.mode === 'fgbg' ? 1 : 0})`);
-      g.fillStyle = grd; g.fillRect(0, 0, d.width, d.height);
-      if (d.sel) { g.globalCompositeOperation = 'destination-in'; g.drawImage(d.sel, 0, 0); }
-      const lg = st.live.getContext('2d');
-      resetCtx(lg); lg.clearRect(0, 0, d.width, d.height);
-      lg.drawImage(st.L.canvas, 0, 0);
-      lg.globalAlpha = o.opacity / 100; lg.drawImage(gc, 0, 0); resetCtx(lg);
-      markDirty(d);
-    },
-    move(p, e) {
-      if (!this.st) return;
-      let b = p;
-      if (e.shiftKey) { const a = this.st.a; const ang = Math.round(Math.atan2(p.y - a.y, p.x - a.x) / (Math.PI / 4)) * (Math.PI / 4); const len = Math.hypot(p.x - a.x, p.y - a.y); b = { x: a.x + Math.cos(ang) * len, y: a.y + Math.sin(ang) * len }; }
-      this.st.b = b; this.draw();
-    },
-    up() {
-      const st = this.st; if (!st) return;
-      this.st = null;
-      const d = App.cur; d.live = null;
-      if (Math.hypot(st.b.x - st.a.x, st.b.y - st.a.y) < 1) { markDirty(d); return; }
-      pixelAction('Gradient', st.L, (g, c) => { g.clearRect(0, 0, c.width, c.height); g.drawImage(st.live, 0, 0); });
-    },
-    cancel() { if (this.st) { this.st = null; App.cur.live = null; markDirty(); } },
-    overlay(g, z) {
-      if (!this.st) return;
-      const { a, b } = this.st;
-      g.lineWidth = 1 / z; g.beginPath(); g.moveTo(a.x, a.y); g.lineTo(b.x, b.y);
-      g.strokeStyle = '#000'; g.lineWidth = 3 / z; g.stroke(); g.strokeStyle = '#fff'; g.lineWidth = 1 / z; g.stroke();
-    },
-  },
-  {
-    id: 'text', name: 'Tekst', key: 'T', icon: 'text', cursor: 'text', hint: 'Kliknij, aby dodać tekst. Kliknij istniejący tekst, aby go edytować',
-    options: bar => bar.append(hint('Czcionkę, rozmiar i kolor ustawisz w oknie tekstu')),
-    down(p) {
-      const d = App.cur;
-      const L = activeLayer(d);
-      if (L && L.text && L.text.bbox) {
-        const b = L.text.bbox;
-        if (p.x >= b.x - 4 && p.y >= b.y - 4 && p.x <= b.x + b.w + 4 && p.y <= b.y + b.h + 4) { openTextEditor(p, L); return; }
-      }
-      for (let i = d.layers.length - 1; i >= 0; i--) {
-        const T = d.layers[i];
-        if (!T.text || !T.visible || !T.text.bbox) continue;
-        const b = T.text.bbox;
-        if (p.x >= b.x && p.y >= b.y && p.x <= b.x + b.w && p.y <= b.y + b.h) { d.activeId = T.id; updateLayersPanel(); openTextEditor(p, T); return; }
-      }
-      openTextEditor(p, null);
-    },
-  },
-  {
-    id: 'shape', name: 'Kształty', key: 'U', icon: 'shape', cursor: 'crosshair', hint: 'Przeciągnij, aby narysować kształt. Shift = proporcje/kąt 45°',
-    options: bar => bar.append(
-      optSeg('shape', 'type', [['rect', '▭', 'Prostokąt'], ['roundrect', '▢', 'Zaokrąglony prostokąt'], ['ellipse', '◯', 'Elipsa'], ['line', '╱', 'Linia'], ['arrow', '➚', 'Strzałka']]),
-      optSelect('shape', 'style', 'Styl', [['fill', 'Wypełnienie'], ['stroke', 'Obrys'], ['both', 'Obrys + wypełnienie tłem']]),
-      optSlider('shape', 'width', 'Grubość', 1, 200, 1, 'px'),
-      optCheck('shape', 'newLayer', 'Na nowej warstwie')),
-    down(p) {
-      const d = App.cur;
-      const L = activeLayer(d);
-      if (!TO.shape.newLayer && !editableLayer()) return;
-      this.st = { a: p, b: p, shift: false, live: temp('shapeLive', d.width, d.height), L };
-      d.live = { layerId: L ? L.id : null, canvas: this.st.live, mode: 'above' };
-    },
-    move(p, e) {
-      if (!this.st) return;
-      this.st.b = p; this.st.shift = e.shiftKey;
-      const g = this.st.live.getContext('2d'); resetCtx(g); g.clearRect(0, 0, this.st.live.width, this.st.live.height);
-      drawShape(g, TO.shape, this.st.a, p, e.shiftKey);
-      markDirty();
-    },
-    up() {
-      const st = this.st; if (!st) return;
-      this.st = null;
-      const d = App.cur; d.live = null;
-      if (Math.hypot(st.b.x - st.a.x, st.b.y - st.a.y) < 2) { markDirty(d); return; }
-      const shape = cloneCanvas(st.live);
-      if (TO.shape.newLayer) {
-        docAction('Kształt', dd => {
-          const L = createLayer(dd.width, dd.height, 'Kształt ' + (++dd.layerCounter));
-          L.canvas = shape;
-          insertLayer(dd, L, dd.activeId);
-        });
-      } else {
-        const L = editableLayer(); if (!L) return;
-        const src = maskedCopy(shape, d);
-        pixelAction('Kształt', L, g => g.drawImage(src, 0, 0));
-      }
-    },
-    cancel() { if (this.st) { this.st = null; App.cur.live = null; markDirty(); } },
-  },
-  {
-    id: 'hand', name: 'Rączka', key: 'H', icon: 'hand', cursor: 'grab', hint: 'Przeciągnij, aby przesunąć widok (lub przytrzymaj Spację)',
-    options: bar => bar.append(h('button', { class: 'btn small', onclick: () => fitView() }, 'Dopasuj (Ctrl+0)'), h('button', { class: 'btn small', onclick: () => setZoom(1) }, '100% (Ctrl+1)')),
-  },
-  {
-    id: 'zoom', name: 'Lupa', key: 'Z', icon: 'zoom', cursor: 'zoom-in', hint: 'Kliknij = powiększ, Alt+klik = pomniejsz',
-    options: bar => bar.append(h('button', { class: 'btn small', onclick: () => fitView() }, 'Dopasuj (Ctrl+0)'), h('button', { class: 'btn small', onclick: () => setZoom(1) }, '100% (Ctrl+1)')),
-    down(p, e) {
-      const r = view.canvas.getBoundingClientRect();
-      zoomStep(e.altKey ? -1 : 1, e.clientX - r.left, e.clientY - r.top);
-    },
-  },
+  move(p, e) { if (GD.st) { GD.move(p); return; } const s = MV.st; if (!s) return; let dx = p.x - s.p.x, dy = p.y - s.p.y; if (e.shiftKey) { if (Math.abs(dx) > Math.abs(dy)) dy = 0; else dx = 0; } App.snapLines = []; if (s.box && App.settings.snap && !e.ctrlKey) { const q = snapBox({ x: s.box.x + dx, y: s.box.y + dy, w: s.box.w, h: s.box.h }, s.snap); if (!e.shiftKey || dx) dx += q.dx; if (!e.shiftKey || dy) dy += q.dy; } s.dx = Math.round(dx); s.dy = Math.round(dy); s.dirty = true; requestRender(); updateStatus(); },
+  up(p) { if (GD.st) { const d = App.cur, q = docToView(d, p.x, p.y), v = viewSize(); GD.end(q.x < 0 || q.y < 0 || q.x > v.w || q.y > v.h); return; } moveEnd(); }, cancel() { if (MV.st) moveEnd(); }, status() { return MV.st ? `ΔX ${MV.st.dx}  ΔY ${MV.st.dy}` : ''; },
+  dbl(p) { const L = pickLayerAt(App.cur, p); if (L && L.text) { setTool('text'); TXT.begin(App.cur, L, false); TXT.ta.select(); } },
+};
+
+/* ===== Rejestr i kolejność na pasku ===== */
+const smp = id => bar => bar.append(optCheck(id, 'aligned', 'Wyrównane'), optSelect(id, 'sample', 'Próbka', SAMPLE));
+[MOVE, shapeSelectTool('marquee', 'Zaznaczanie prostokątne', 'rect'), shapeSelectTool('ellipse', 'Zaznaczanie eliptyczne', 'ellipse'), lineTool('row', 'Pojedynczy wiersz'), lineTool('col', 'Pojedyncza kolumna', true), lassoTool('lasso', 'Lasso', 'free'), lassoTool('plasso', 'Lasso wielokątne', 'poly'), lassoTool('mlasso', 'Lasso magnetyczne', 'mag'), OBJSEL, QSEL, WAND, CROP, PCROP, EYE, RULER,
+  brushTool('spot', 'Punktowy pędzel korygujący', 'J', 'spot', 'Zamaluj skazę – zniknie po puszczeniu przycisku', bar => bar.append(optSelect('spot', 'sample', 'Próbka', [['cur', 'Bieżąca warstwa'], ['all', 'Wszystkie warstwy']]))), brushTool('heal', 'Pędzel korygujący', 'J', 'heal', 'Alt+klik wskazuje źródło, potem maluj', smp('heal')), PATCH, REDEYE,
+  brushTool('brush', 'Pędzel', 'B', 'brush', 'Maluj. [ ] rozmiar, Shift+[ ] twardość, Shift+klik = linia, Alt = kroplomierz, Alt+prawy przycisk i przeciąganie = rozmiar/twardość'), brushTool('pencil', 'Ołówek', 'B', 'pencil', 'Rysuj twardą krawędzią bez wygładzania'), brushTool('recolor', 'Zastępowanie kolorów', 'B', 'recolor', 'Zamalowuje kolor pod środkiem pędzla kolorem pierwszego planu', bar => bar.append(optSelect('recolor', 'rmode', 'Tryb', [['hue', 'Barwa'], ['saturation', 'Nasycenie'], ['color', 'Kolor'], ['luminosity', 'Jasność']]), optSelect('recolor', 'sampling', 'Pobieranie', [['cont', 'Ciągłe'], ['once', 'Raz']]), optSlider('recolor', 'tolerance', 'Tolerancja', 1, 100, 1, '%'))),
+  brushTool('clone', 'Stempel', 'S', 'clone', 'Alt+klik wskazuje źródło, potem maluj', smp('clone')), brushTool('patstamp', 'Stempel ze wzorkiem', 'S', 'patstamp', 'Maluje wybranym wzorkiem', bar => bar.append(optSelect('patstamp', 'pattern', 'Wzorek', PATTERNS.map((p, i) => [i, p.name])))), brushTool('history', 'Pędzel historii', 'Y', 'histbrush', 'Przywraca stan ze źródła wybranego w panelu Historia'),
+  brushTool('eraser', 'Gumka', 'E', 'eraser', 'Wymazuje piksele warstwy; na masce maluje kolorem tła'), brushTool('bgerase', 'Gumka tła', 'E', 'bgerase', 'Usuwa kolor spod środka pędzla, zachowując obiekt', bar => bar.append(optSelect('bgerase', 'sampling', 'Pobieranie', [['cont', 'Ciągłe'], ['once', 'Raz'], ['bg', 'Próbka tła']]), optSlider('bgerase', 'tolerance', 'Tolerancja', 1, 100, 1, '%'), optCheck('bgerase', 'protect', 'Chroń kolor pierwszego planu'))), MAGICE, GRAD, FILL,
+  brushTool('blurt', 'Rozmywanie', '', 'blurt', 'Zmiękcza krawędzie i szczegóły'), brushTool('sharpt', 'Wyostrzanie', '', 'sharpt', 'Wyostrza szczegóły'), brushTool('smudge', 'Smużenie', '', 'smudge', 'Rozmazuje kolory jak palcem', bar => bar.append(optCheck('smudge', 'finger', 'Malowanie palcem'))),
+  ...[['dodge', 'Rozjaśnianie'], ['burn', 'Ściemnianie']].map(([i, n]) => brushTool(i, n, 'O', i, 'Alt przełącza rozjaśnianie/ściemnianie', bar => bar.append(optSelect(i, 'range', 'Zakres', [['s', 'Cienie'], ['m', 'Półcienie'], ['h', 'Podświetlenia']])))), brushTool('sponge', 'Gąbka', 'O', 'sponge', 'Zmienia nasycenie kolorów', bar => bar.append(optSelect('sponge', 'smode', 'Tryb', [['desat', 'Odsyć'], ['sat', 'Nasyć']]))),
+  PEN, FPEN, ADDA, DELA, CONVERT, TXT, TXTMASK, PSEL, DSEL, shapeTool('shape', 'Prostokąt', 'rect'), shapeTool('rrect', 'Zaokrąglony prostokąt', 'rrect'), shapeTool('ellipseS', 'Elipsa', 'ellipseS'), shapeTool('triangle', 'Trójkąt', 'triangle'), shapeTool('polygon', 'Wielokąt', 'polygon'), shapeTool('line', 'Linia', 'line'), shapeTool('custom', 'Kształt własny', 'custom'), HAND, ROT, ZOOM,
+].forEach(t => { App.tools[t.id] = t; });
+const TOOL_GROUPS = [
+  ['move'], ['marquee', 'ellipse', 'row', 'col'], ['lasso', 'plasso', 'mlasso'], ['object', 'qsel', 'wand'], ['crop', 'pcrop'], ['eyedrop', 'ruler'], null,
+  ['spot', 'heal', 'patch', 'redeye'], ['brush', 'pencil', 'recolor'], ['clone', 'patstamp'], ['history'], ['eraser', 'bgerase', 'magice'], ['gradient', 'fill'], ['blurt', 'sharpt', 'smudge'], ['dodge', 'burn', 'sponge'], null,
+  ['pen', 'fpen', 'addanchor', 'delanchor', 'convert'], ['text', 'textmask'], ['psel', 'dsel'], ['shape', 'rrect', 'ellipseS', 'triangle', 'polygon', 'line', 'custom'], null, ['hand'], ['rotate'], ['zoom'],
 ];
-TOOL_LIST.forEach(t => { App.tools[t.id] = t; });
-
+const groupPick = {}; // indeks grupy -> ostatnio użyte narzędzie
+const groupOf = id => TOOL_GROUPS.findIndex(g => g && g.includes(id));
 function setTool(id) {
-  const t = App.tools[id];
-  if (!t || App.tool === t) return;
-  if (App.tool && App.tool.cancel) App.tool.cancel(true);
-  App.tool = t;
-  localStorage.setItem('imagecut.tool', id);
-  $$('#toolbar .tool').forEach(b => b.classList.toggle('on', b.dataset.id === id));
-  const bar = $('#optionsbar');
-  bar.innerHTML = '';
-  bar.append(h('span', { class: 'opt-title', html: icon(t.icon, 16) + ' ' + t.name }));
-  if (t.options) t.options.call(t, bar);
-  updateCursor();
-  updateStatus();
-  requestRender();
+  const t = App.tools[id]; if (!t) return; if (App.tool === t) return; commitTool(); if (App.tool && App.tool.leave) App.tool.leave(); if (App.tool) App.prevTool = App.tool.id; App.tool = t; const gi = groupOf(id); if (gi >= 0) groupPick[gi] = id; if (t.enter) t.enter(); buildToolbar(); buildOptions(); updateStatus(); updateSidePanels(); updateCursor(); requestRender();
 }
-function updateCursor() {
-  const t = App.tool;
-  if (!view.canvas || !t) return;
-  let c = t.cursor || 'default';
-  if (App.spaceDown || App.panning) c = App.panning ? 'grabbing' : 'grab';
-  if (t.id === 'zoom' && App.altDown) c = 'zoom-out';
-  view.canvas.style.cursor = c;
-}
-function setColor(which, hex) {
-  App[which] = hex;
-  updateColorSwatches();
-}
-
-function refreshOptions() { if (!App.tool) return; const id = App.tool.id; App.tool = null; setTool(id); }
+function toolByKey(k, cycle) { const gi = TOOL_GROUPS.findIndex(g => g && App.tools[g[0]].key === k); if (gi < 0) return false; const g = TOOL_GROUPS[gi], cur = App.tool && App.tool.id; if (g.includes(cur)) { if (cycle) { const c = g.filter(i => App.tools[i].key === k); setTool(c[(c.indexOf(cur) + 1) % c.length]); } } else setTool(groupPick[gi] || g[0]); return true; }
