@@ -136,8 +136,8 @@ function lzwDecode(src, expected) {
 }
 
 /* ---- Otwieranie ---- */
-async function openDialog() {
-  const files = await api.openDialog({ title: 'Otwórz obraz lub projekt', multi: true, filters: OPEN_FILTERS });
+async function openDialog(folder) { // folder: 'pictures' = zacznij w folderze Obrazy, inaczej ostatnio używany
+  const files = await api.openDialog({ title: 'Otwórz obraz lub projekt', multi: true, filters: OPEN_FILTERS, folder });
   for (const f of files) await openEntry(f);
 }
 async function openPath(p) {
@@ -503,7 +503,7 @@ async function paste(inPlace, into) {
     docAction('Wklejenie warstwy', dd => {
       const map = new Map(), out = cl.layers.list.map(l => { const L = Object.assign({}, l, { id: uid(), link: null }); map.set(l.id, L.id); return L; });
       out.forEach(L => { L.parent = map.has(L.parent) ? map.get(L.parent) : null; if (cl.layers.W !== dd.width || cl.layers.H !== dd.height) { const src = { width: cl.layers.W, height: cl.layers.H }; xformLayer(L, src, inPlace ? ID3 : T3(Math.round((dd.width - src.width) / 2), Math.round((dd.height - src.height) / 2)), dd.width, dd.height, { mask: 'all' }); } });
-      const top = out.filter(l => l.parent == null), tr = treeOf(dd); let A = activeLayer(dd); const a = tr.get(A.parent); a.splice(a.indexOf(A) + 1, 0, ...top); top.forEach(l => { l.parent = A.parent; }); out.forEach(l => { if (!top.includes(l)) { if (!tr.has(l.parent)) tr.set(l.parent, []); tr.get(l.parent).push(l); } }); applyTree(dd, tr); dd.selIds = top.map(l => l.id); dd.activeId = dd.selIds[dd.selIds.length - 1]; dd.editMask = false;
+      const top = out.filter(l => l.parent == null), tr = treeOf(dd); let A = activeLayer(dd); const a = tr.get(A.parent); a.splice(a.indexOf(A) + 1, 0, ...top); top.forEach(l => { l.parent = A.parent; }); out.forEach(l => { if (!top.includes(l)) { if (!tr.has(l.parent)) tr.set(l.parent, []); tr.get(l.parent).push(l); } }); applyTree(dd, tr); dd.selIds = top.map(l => l.id); dd.activeId = dd.selIds[dd.selIds.length - 1]; dd.editMask = false; applySelection(dd, null);
     }); return;
   }
   if (own && (inPlace || !d.sel && cl.x + cl.w <= d.width && cl.y + cl.h <= d.height)) placeCanvasAsLayer(cl.canvas, null, cl.x, cl.y, into); else placeCanvasAsLayer(c, null, null, null, into);

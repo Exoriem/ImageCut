@@ -78,6 +78,12 @@ function bytesToBase64(bytes) {
 
 /* Obszar nieprzezroczystych pikseli */
 function alphaBounds(c, threshold = 0) {
+  const P = c.width * c.height > 250000 ? GPU.alphaProfile(c) : null;
+  if (P) {
+    const lim = a => { let i = 0, j = a.length - 1; while (i <= j && a[i] <= threshold) i++; while (j > i && a[j] <= threshold) j--; return [i, j]; };
+    const [a, b] = lim(P.cols), [e, f] = lim(P.rows);
+    return a > b ? null : { x: a, y: e, w: b - a + 1, h: f - e + 1 };
+  }
   const { width: W, height: H, data } = getData(c);
   let x0 = W, y0 = H, x1 = -1, y1 = -1;
   for (let y = 0; y < H; y++) {

@@ -93,9 +93,9 @@ const ADJ = {
     } },
   invert: { name: 'Odwróć', icon: 'invert', params: [], process(s, d) { applyLUT(s, d, mkLUT(i => 255 - i)); } },
   posterize: { name: 'Posteryzuj', icon: 'poster', params: [N('n', 'Poziomy', 2, 64, 4)], process(s, d, v) { const n = v.n - 1; applyLUT(s, d, mkLUT(i => Math.round(i / 255 * n) / n * 255)); } },
-  threshold: { name: 'Próg', icon: 'threshold', params: [N('t', 'Poziom progu', 1, 255, 128)], process(s, d, v) { eachPx(s, d, (r, g, b) => { PX[0] = PX[1] = PX[2] = lum3(r, g, b) >= v.t ? 255 : 0; }); } },
+  threshold: { name: 'Próg', icon: 'threshold', params: [N('t', 'Poziom progu', 1, 255, 128)], process(s, d, v) { eachPx(s, d, (r, g, b) => { PX[0] = PX[1] = PX[2] = 30 * r + 59 * g + 11 * b >= v.t * 100 ? 255 : 0; }); } },
   gradientMap: { name: 'Mapa gradientu', icon: 'gradient', params: [{ key: 'g', type: 'gradient', label: 'Gradient', value: () => defaultGradient() }, { key: 'rev', type: 'check', label: 'Odwróć', value: false }],
-    process(s, d, v) { const L = gradLUT(v.g, v.rev); eachPx(s, d, (r, g, b) => { const i = (lum3(r, g, b) | 0) * 4; PX[0] = L[i]; PX[1] = L[i + 1]; PX[2] = L[i + 2]; }); } },
+    process(s, d, v) { const L = gradLUT(v.g, v.rev); eachPx(s, d, (r, g, b) => { const i = ((30 * r + 59 * g + 11 * b) / 100 | 0) * 4; PX[0] = L[i]; PX[1] = L[i + 1]; PX[2] = L[i + 2]; }); } },
   selectiveColor: { name: 'Kolor selektywny', icon: 'selective', params: [{ key: 'c', type: 'select', label: 'Kolory', value: 'r', options: [...HUES, ['w', 'Biele'], ['n', 'Neutralne'], ['k', 'Czernie']] }, { ...N('C', 'Cyjan', -100, 100, 0, 1, '%'), per: 'c' }, { ...N('M', 'Karmazyn', -100, 100, 0, 1, '%'), per: 'c' }, { ...N('Y', 'Żółty', -100, 100, 0, 1, '%'), per: 'c' }, { ...N('K', 'Czarny', -100, 100, 0, 1, '%'), per: 'c' }],
     process(src, dst, v) {
       const A = ['r', 'y', 'g', 'c', 'b', 'm', 'w', 'n', 'k'].map(k => ['C', 'M', 'Y', 'K'].map(x => (v[x + '@' + k] || 0) / 100)), on = A.map(a => a.some(x => x));
@@ -147,6 +147,11 @@ function parseCube(t) {
   t.split(/\r?\n/).forEach(l => { const m = /^LUT_3D_SIZE\s+(\d+)/.exec(l); if (m) { n = +m[1]; return; } if (/^\s*[-\d.]/.test(l)) l.trim().split(/\s+/).slice(0, 3).forEach(x => o.push(Math.round(+x * 1e4) / 1e4)); });
   if (!n || o.length !== n * n * n * 3) throw new Error('Nieprawidłowy plik 3D LUT');
   return { n, t: o };
+}
+/* Histogram kanwy z próbki pikseli – bez odczytywania całego dużego obrazu */
+function histCanvas(c) {
+  const k = Math.min(1, Math.sqrt(1e6 / (c.width * c.height))); if (k === 1) return histOf(getData(c));
+  const t = newCanvas(c.width * k, c.height * k), g = t.getContext('2d', { willReadFrequently: true }); g.imageSmoothingEnabled = false; g.drawImage(c, 0, 0, t.width, t.height); return histOf(getData(t));
 }
 function histOf(img) { const r = { r: new Uint32Array(256), g: new Uint32Array(256), b: new Uint32Array(256), rgb: new Uint32Array(256) }, a = img.data, st = Math.max(1, a.length / 4 / 400000 | 0) * 4; for (let i = 0; i < a.length; i += st) { if (a[i + 3] < 8) continue; r.r[a[i]]++; r.g[a[i + 1]]++; r.b[a[i + 2]]++; r.rgb[lum3(a[i], a[i + 1], a[i + 2]) | 0]++; } return r; }
 const css = n => getComputedStyle(document.documentElement).getPropertyValue(n);
@@ -225,8 +230,8 @@ function gradientEditor(gr, onOk) {
 
 /* ===== Okno z podglądem na żywo: dopasowania i filtry ===== */
 function blendByMask(orig, out, maskData) {
-  const o = orig.data, r = out.data, m = maskData.data;
-  for (let i = 0; i < r.length; i += 4) {
+  const o = orig.data, r = out.data, m = maskData.data, w4 = orig.width * 4;
+  for (let i = bandA(orig.height) * w4, e = bandB(orig.height) * w4; i < e; i += 4) {
     const a = m[i + 3] / 255; if (a >= 1) continue;
     const ao = o[i + 3] * (1 - a) + r[i + 3] * a;
     if (ao <= 0) { r[i + 3] = 0; continue; }
@@ -234,40 +239,84 @@ function blendByMask(orig, out, maskData) {
     r[i + 3] = ao;
   }
 }
-function adjustmentDialog({ title, params, process, width = 340, heavy, extra, initial }) {
+function adjustmentDialog({ title, params, process, width = 340, heavy, extra, initial, type, job }) {
   const T = editTarget(); if (!T) return;
   commitTool();
-  const d = T.d, orig = getData(T.canvas), out = new ImageData(orig.width, orig.height), maskData = d.sel && T.kind !== 'quick' ? getData(d.sel) : null;
-  const cx = { cache: {}, x: 0, y: 0 }, values = Object.assign(paramDefaults(params), initial);
-  const live = newCanvas(orig.width, orig.height);
-  let pending = false, tm, hs = null;
-  const prevBox = h('input', { type: 'checkbox', checked: true });
-  const run = () => { out.data.set(orig.data); process(orig, out, values, cx); if (maskData) blendByMask(orig, out, maskData); putData(live, out); };
+  const d = T.d, selC = d.sel && T.kind !== 'quick' ? d.sel : null, values = Object.assign(paramDefaults(params), initial), live = newCanvas(T.canvas.width, T.canvas.height);
+  const cx = { cache: {}, x: 0, y: 0 }, px = live.width * live.height; job = job || (type && ['adj', type]);
+  let shared = null, orig, out, maskData, pending = false, tm, hs = null, ready = '', work = null, again = false;
+  const prevBox = h('input', { type: 'checkbox', checked: true }), key = () => JSON.stringify(values);
+  // liczy podgląd w pełnej rozdzielczości: karta graficzna, wątki pomocnicze albo zwykła pętla
+  const runSync = () => {
+    if (!orig) { orig = getData(T.canvas); out = new ImageData(orig.width, orig.height); maskData = selC && getData(selC); }
+    out.data.set(orig.data); process(orig, out, values, cx); if (maskData) blendByMask(orig, out, maskData); putData(live, out);
+  };
+  const threads = () => job && Pool.ok && px > 1e5 && !(type && GPU.active && GPU.can(type));
+  const compute = async () => {
+    const k = key();
+    if (!threads()) runSync();
+    else {
+      try {
+        if (!shared) shared = { s: Pool.share(getData(T.canvas)), m: selC && Pool.share(getData(selC)) };
+        const r = await Pool.run(shared.s, job[0], job[1], JSON.parse(k), shared.m); putData(live, r);
+      } catch (e) { if (m.closed && !m.okd) return; console.warn('Wątki:', e.message); runSync(); }
+    }
+    ready = k;
+  };
   const show = () => { d.live = prevBox.checked ? { kind: T.kind, layerId: T.L && T.L.id, canvas: live, mode: 'replace' } : null; markDirty(d); };
-  const preview = () => { if (heavy) { clearTimeout(tm); tm = setTimeout(() => { run(); show(); }, 180); } else if (!pending) { pending = true; requestAnimationFrame(() => { pending = false; if (!m.closed) { run(); show(); } }); } };
-  prevBox.addEventListener('change', show);
-  const ui = buildParams(params, values, preview, () => hs || (hs = histOf(orig)));
+  const update = () => { // najnowsze ustawienia wygrywają; suwak nie czeka na poprzedni podgląd
+    if (m.closed) return;
+    if (gpuAdjust(type, values, T.canvas, selC, live)) { ready = 'gpu'; show(); return; }
+    if (work) { again = true; return; }
+    work = (async () => { do { again = false; await compute(); if (!m.closed) show(); } while (again && !m.closed); })().catch(e => toast(e.message, 'error')).finally(() => { work = null; });
+  };
+  const preview = () => { if (heavy && !threads()) { clearTimeout(tm); tm = setTimeout(update, 180); } else if (!pending) { pending = true; requestAnimationFrame(() => { pending = false; update(); }); } };
+  prevBox.addEventListener('change', () => { if (ready) show(); });
+  const ui = buildParams(params, values, preview, () => hs || (hs = histCanvas(T.canvas)));
   const m = openModal({
     title, width, className: 'side-modal',
     content: h('div', { class: 'form' }, extra || null, ui, h('div', { class: 'row between' }, h('label', { class: 'opt-check' }, prevBox, 'Podgląd'), h('button', { class: 'btn small', onclick: () => { Object.keys(values).forEach(k => delete values[k]); Object.assign(values, paramDefaults(params)); ui.redraw(); preview(); } }, 'Wyzeruj'))),
     buttons: [{ label: 'Anuluj' }, { label: 'OK', primary: true }],
     onClose: ok => {
-      m.closed = true; clearTimeout(tm); d.live = null;
-      if (ok) { run(); commitTarget(T, title, live); App.lastFilter = { title, run: () => pixelProcess(title, (s, o, c) => process(s, o, values, c)) }; } else markDirty(d);
+      m.closed = true; m.okd = ok; clearTimeout(tm);
+      if (!ok) { if (work) Pool.cancel(); d.live = null; markDirty(d); return; }
+      const finish = () => { d.live = null; commitTarget(T, title, live); App.lastFilter = { title, run: () => (threads() ? pixelJob(title, job, values) : pixelProcess(title, (s, o, c) => process(s, o, values, c), type, values)) }; };
+      if (gpuAdjust(type, values, T.canvas, selC, live)) { finish(); return; }
+      if (!work && (ready === key() || !threads())) { if (ready !== key()) runSync(); finish(); return; }
+      busy(true, title + '…');
+      (async () => { try { if (work) await work; if (ready !== key()) await compute(); finish(); } catch (e) { d.live = null; markDirty(d); toast(e.message, 'error'); } finally { busy(false); } })();
     },
   });
   preview();
 }
+const useJobs = min => { const d = App.cur; return !!d && Pool.ok && d.width * d.height >= min; };
+/* Piksele celu przeliczone zadaniem z JOBS (z uwzględnieniem zaznaczenia) */
+async function jobPixels(T, [kind, id], v) {
+  const sel = T.d.sel && T.kind !== 'quick' ? getData(T.d.sel) : null, orig = getData(T.canvas);
+  if (Pool.ok) try { return await Pool.run(Pool.share(orig), kind, id, v, sel && Pool.share(sel)); } catch (e) { console.warn('Wątki:', e.message); }
+  const out = new ImageData(new Uint8ClampedArray(orig.data), orig.width, orig.height); JOBS[kind](orig, out, id, v, { cache: {}, x: 0, y: 0 }); if (sel) blendByMask(orig, out, sel); return out;
+}
+async function pixelJob(name, job, v) {
+  const T = editTarget(); if (!T) return;
+  commitTool(); busy(true, name + '…');
+  try { await nextFrame(); commitTarget(T, name, dataToCanvas(await jobPixels(T, job, v))); } catch (e) { toast(e.message, 'error'); } finally { busy(false); }
+}
+/* Dopasowanie policzone na karcie graficznej i zapisane w kanwie to; false = trzeba liczyć na procesorze */
+function gpuAdjust(type, v, from, sel, to) {
+  const hw = type && GPU.adjust(from, { x: 0, y: 0, w: from.width, h: from.height }, type, v, sel); if (!hw) return false;
+  const g = to.getContext('2d'); resetCtx(g); g.clearRect(0, 0, to.width, to.height); g.drawImage(hw, 0, 0, to.width, to.height, 0, 0, to.width, to.height); return true;
+}
 /* Natychmiastowa operacja na pikselach (z uwzględnieniem zaznaczenia) */
-function pixelProcess(name, process) {
+function pixelProcess(name, process, type, values) {
   const T = editTarget(); if (!T) return;
   commitTool();
+  if (type) { const c = newCanvas(T.canvas.width, T.canvas.height); if (gpuAdjust(type, values || {}, T.canvas, T.d.sel && T.kind !== 'quick' ? T.d.sel : null, c)) { commitTarget(T, name, c); return; } }
   const d = T.d, orig = getData(T.canvas), out = new ImageData(new Uint8ClampedArray(orig.data), orig.width, orig.height);
   process(orig, out, { cache: {}, x: 0, y: 0 });
   if (d.sel && T.kind !== 'quick') blendByMask(orig, out, getData(d.sel));
   commitTarget(T, name, dataToCanvas(out));
 }
-function adjustCommand(type) { const A = ADJ[type]; if (!A.params.length) pixelProcess(A.name, (s, o) => A.process(s, o, {})); else adjustmentDialog({ title: A.name, params: A.params, process: A.process }); }
+function adjustCommand(type) { const A = ADJ[type]; if (!A.params.length) pixelProcess(A.name, (s, o) => A.process(s, o, {}), type); else adjustmentDialog({ title: A.name, params: A.params, process: A.process, type }); }
 const Auto = {
   range(img, chans) { const H = histOf(img), res = {}; chans.forEach(k => { let n = 0; H[k].forEach(v => { n += v; }); const cut = n * 0.002; let lo = 0, hi = 255, a = 0; while (lo < 254 && (a += H[k][lo]) <= cut) lo++; a = 0; while (hi > lo + 1 && (a += H[k][hi]) <= cut) hi--; res[k] = [lo, hi]; }); return res; },
   tone() { pixelProcess('Autoodcień', (s, o) => { const r = Auto.range(s, ['r', 'g', 'b']), f = k => mkLUT(i => (i - r[k][0]) / (r[k][1] - r[k][0]) * 255); applyLUT(s, o, f('r'), f('g'), f('b')); }); },

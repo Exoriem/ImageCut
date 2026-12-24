@@ -24,6 +24,8 @@ function blendDraw(g, src, mode, alpha, R) {
     g.drawImage(src, R.x, R.y, R.w, R.h, R.x, R.y, R.w, R.h);
     resetCtx(g); return;
   }
+  const hw = GPU.blend(g.canvas, src, mode, alpha, R);
+  if (hw) { g.clearRect(R.x, R.y, R.w, R.h); g.drawImage(hw, 0, 0, R.w, R.h, R.x, R.y, R.w, R.h); return; }
   const D = g.getImageData(R.x, R.y, R.w, R.h), S = src.getContext('2d').getImageData(R.x, R.y, R.w, R.h);
   const d = D.data, s = S.data, f = CH_BLEND[mode];
   for (let i = 0; i < d.length; i += 4) {

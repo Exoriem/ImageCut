@@ -1,6 +1,26 @@
 'use strict';
 /* ===== Filtry, Skraplanie, Camera Raw ===== */
 
+/* Pas wierszy liczony przez ten wątek; [0, 1] = cały obraz */
+let BAND = [0, 1];
+const setBand = b => { BAND = b; }, bandA = H => Math.floor(H * BAND[0] / BAND[1]), bandB = H => Math.floor(H * (BAND[0] + 1) / BAND[1]);
+/* Filtr rozdzielny liczony tylko dla pasa z zapasem wierszy */
+function inBand(src, dst, pad, fn) {
+  if (BAND[1] === 1) { fn(src, dst); return; }
+  const W4 = src.width * 4, H = src.height, a = bandA(H), b = bandB(H), p = Math.max(0, a - pad), q = Math.min(H, b + pad), keep = BAND; if (b <= a) return;
+  const t = { data: new Uint8ClampedArray((q - p) * W4), width: src.width, height: q - p };
+  BAND = [0, 1]; try { fn({ data: src.data.subarray(p * W4, q * W4), width: src.width, height: q - p }, t); } finally { BAND = keep; }
+  dst.data.set(t.data.subarray((a - p) * W4, (b - p) * W4), a * W4);
+}
+/* Zadania dla wątków pomocniczych (pool.js) */
+const JOBS = {
+  filter: (s, o, id, v, cx) => FILTERS[id][2](s, o, v, cx),
+  adj: (s, o, id, v, cx) => ADJ[id].process(s, o, v, cx),
+  conv: (s, o, id, v) => convolve(s, o, v.k, v.n, v.div, v.bias),
+  cr: (s, o, id, v) => crProcess(s, o, v.P, v.big, v.mid, v.small),
+  liquify: (s, o, id, v) => liquifyApply(s, o, v),
+};
+
 function blurCanvasData(src, radius, cache) {
   if (radius <= 0) return src;
   const W = src.width, H = src.height, pad = Math.ceil(Math.min(radius * 2.5, 300));
@@ -18,13 +38,14 @@ function blurCanvasData(src, radius, cache) {
 }
 function convolve(src, dst, k, n, div, bias) {
   const W = src.width, H = src.height, s = src.data, o = dst.data, m = n >> 1;
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+  for (let y = bandA(H), yE = bandB(H); y < yE; y++) for (let x = 0; x < W; x++) {
     let r = 0, g = 0, b = 0, q = 0;
     for (let ky = -m; ky <= m; ky++) { const yy = clamp(y + ky, 0, H - 1) * W; for (let kx = -m; kx <= m; kx++, q++) { const w = k[q]; if (!w) continue; const j = (yy + clamp(x + kx, 0, W - 1)) * 4; r += s[j] * w; g += s[j + 1] * w; b += s[j + 2] * w; } }
     const i = (y * W + x) * 4; o[i] = r / div + bias; o[i + 1] = g / div + bias; o[i + 2] = b / div + bias; o[i + 3] = s[i + 3];
   }
 }
-function boxBlur(src, dst, r, times = 1) { // rozmycie pudełkowe z alfą premnożoną, O(n)
+function boxBlur(src, dst, r, times = 1) { inBand(src, dst, (r + 1) * times + 1, (s, d) => boxBlurAll(s, d, r, times)); }
+function boxBlurAll(src, dst, r, times) { // rozmycie pudełkowe z alfą premnożoną, O(n)
   const W = src.width, H = src.height, n = W * H; let a = new Float32Array(n * 4), b = new Float32Array(n * 4);
   for (let i = 0; i < n * 4; i += 4) { const k = src.data[i + 3] / 255; a[i] = src.data[i] * k; a[i + 1] = src.data[i + 1] * k; a[i + 2] = src.data[i + 2] * k; a[i + 3] = src.data[i + 3]; }
   const pass = (A, B, len, lines, st, ls) => { const w = 1 / (2 * r + 1); for (let l = 0; l < lines; l++) for (let c = 0; c < 4; c++) { const o = l * ls + c; let s = A[o] * (r + 1); for (let i = 1; i <= r; i++) s += A[o + Math.min(len - 1, i) * st]; for (let i = 0; i < len; i++) { B[o + i * st] = s * w; s += A[o + Math.min(len - 1, i + r + 1) * st] - A[o + Math.max(0, i - r) * st]; } } };
@@ -34,11 +55,11 @@ function boxBlur(src, dst, r, times = 1) { // rozmycie pudełkowe z alfą premno
 /* Odwzorowanie geometryczne: fn(x,y) → [u,v] w źródle */
 function remap(src, dst, fn, wrap) {
   const W = src.width, H = src.height;
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { let [u, v] = fn(x, y); if (wrap) { u = ((u % W) + W) % W; v = ((v % H) + H) % H; } sampleBilinear(src.data, W, H, u, v, dst.data, (y * W + x) * 4, true); }
+  for (let y = bandA(H), yE = bandB(H); y < yE; y++) for (let x = 0; x < W; x++) { let [u, v] = fn(x, y); if (wrap) { u = ((u % W) + W) % W; v = ((v % H) + H) % H; } sampleBilinear(src.data, W, H, u, v, dst.data, (y * W + x) * 4, true); }
 }
 function median(src, dst, r, thr) { // histogram przesuwany (Huang)
   const W = src.width, H = src.height, s = src.data, o = dst.data, half = ((2 * r + 1) * (2 * r + 1)) >> 1;
-  for (let c = 0; c < 3; c++) for (let y = 0; y < H; y++) {
+  for (let c = 0; c < 3; c++) for (let y = bandA(H), yE = bandB(H); y < yE; y++) {
     const hs = new Uint16Array(256); let med = 0, lt = 0;
     for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) hs[s[(clamp(y + dy, 0, H - 1) * W + clamp(dx, 0, W - 1)) * 4 + c]]++;
     while (lt + hs[med] <= half) lt += hs[med++];
@@ -50,14 +71,15 @@ function median(src, dst, r, thr) { // histogram przesuwany (Huang)
     }
   }
 }
-function minmax(src, dst, r, max) { // erozja/dylatacja kwadratem, rozdzielnie
+function minmax(src, dst, r, max) { inBand(src, dst, r + 1, (s, d) => minmaxAll(s, d, r, max)); }
+function minmaxAll(src, dst, r, max) { // erozja/dylatacja kwadratem, rozdzielnie
   const W = src.width, H = src.height, f = max ? Math.max : Math.min; const t = new Uint8ClampedArray(src.data.length);
   const pass = (A, B, len, lines, st, ls) => { for (let l = 0; l < lines; l++) for (let c = 0; c < 4; c++) { const o = l * ls + c, q = []; let hd = 0; for (let i = -r; i < len; i++) { const j = i + r; if (j < len) { const v = A[o + j * st]; while (q.length > hd && (max ? A[o + q[q.length - 1] * st] <= v : A[o + q[q.length - 1] * st] >= v)) q.pop(); q.push(j); } while (q[hd] < i - r) hd++; if (i >= 0) B[o + i * st] = A[o + q[hd] * st]; } } };
   pass(src.data, t, W, H, 4, W * 4); pass(t, dst.data, H, W, W * 4, 4); void f;
 }
 function bilateral(src, dst, r, t) {
   const W = src.width, H = src.height, s = src.data, o = dst.data, st = Math.max(1, Math.round(r / 5));
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+  for (let y = bandA(H), yE = bandB(H); y < yE; y++) for (let x = 0; x < W; x++) {
     const i = (y * W + x) * 4; let wr = 0, wg = 0, wb = 0, R = 0, G = 0, B = 0;
     for (let dy = -r; dy <= r; dy += st) { const yy = clamp(y + dy, 0, H - 1) * W; for (let dx = -r; dx <= r; dx += st) { const j = (yy + clamp(x + dx, 0, W - 1)) * 4; let w = 1 - Math.abs(s[j] - s[i]) / (2.5 * t); if (w > 0) { R += s[j] * w; wr += w; } w = 1 - Math.abs(s[j + 1] - s[i + 1]) / (2.5 * t); if (w > 0) { G += s[j + 1] * w; wg += w; } w = 1 - Math.abs(s[j + 2] - s[i + 2]) / (2.5 * t); if (w > 0) { B += s[j + 2] * w; wb += w; } } }
     o[i] = wr ? R / wr : s[i]; o[i + 1] = wg ? G / wg : s[i + 1]; o[i + 2] = wb ? B / wb : s[i + 2]; o[i + 3] = s[i + 3];
@@ -73,10 +95,10 @@ function cells(src, dst, size, bg) { // krystalizacja / puentylizm
   const W = src.width, H = src.height, gw = Math.ceil(W / size) + 2, gh = Math.ceil(H / size) + 2, rnd = mkRnd(99), px = [], py = [], col = [];
   for (let y = 0; y < gh; y++) for (let x = 0; x < gw; x++) { const a = (x - 1 + rnd()) * size, b = (y - 1 + rnd()) * size, i = (clamp(b | 0, 0, H - 1) * W + clamp(a | 0, 0, W - 1)) * 4; px.push(a); py.push(b); col.push(i); }
   const s = src.data, o = dst.data;
-  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const gx = (x / size | 0) + 1, gy = (y / size | 0) + 1; let m = 1e9, k = 0; for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) { const j = clamp(gy + a, 0, gh - 1) * gw + clamp(gx + b, 0, gw - 1), dd = (px[j] - x) ** 2 + (py[j] - y) ** 2; if (dd < m) { m = dd; k = j; } } const i = (y * W + x) * 4, c = col[k]; if (bg && m > size * size * 0.2) { o[i] = bg.r; o[i + 1] = bg.g; o[i + 2] = bg.b; } else { o[i] = s[c]; o[i + 1] = s[c + 1]; o[i + 2] = s[c + 2]; } o[i + 3] = bg ? s[i + 3] : s[c + 3]; }
+  for (let y = bandA(H), yE = bandB(H); y < yE; y++) for (let x = 0; x < W; x++) { const gx = (x / size | 0) + 1, gy = (y / size | 0) + 1; let m = 1e9, k = 0; for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) { const j = clamp(gy + a, 0, gh - 1) * gw + clamp(gx + b, 0, gw - 1), dd = (px[j] - x) ** 2 + (py[j] - y) ** 2; if (dd < m) { m = dd; k = j; } } const i = (y * W + x) * 4, c = col[k]; if (bg && m > size * size * 0.2) { o[i] = bg.r; o[i + 1] = bg.g; o[i + 2] = bg.b; } else { o[i] = s[c]; o[i + 1] = s[c + 1]; o[i + 2] = s[c + 2]; } o[i + 3] = bg ? s[i + 3] : s[c + 3]; }
 }
 const polar = (W, H) => ({ cx: W / 2, cy: H / 2, R: Math.min(W, H) / 2 });
-const edgesOf = (s, d, inv) => { const W = s.width, H = s.height, a = s.data, o = d.data; for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const i = (y * W + x) * 4, l = x ? -4 : 0, r = x < W - 1 ? 4 : 0, u = y ? -W * 4 : 0, b = y < H - 1 ? W * 4 : 0; for (let c = 0; c < 3; c++) { const q = i + c, gx = a[q + r] - a[q + l], gy = a[q + b] - a[q + u], v = Math.hypot(gx, gy) * 1.6; o[q] = inv ? 255 - v : v; } o[i + 3] = a[i + 3]; } };
+const edgesOf = (s, d, inv) => { const W = s.width, H = s.height, a = s.data, o = d.data; for (let y = bandA(H), yE = bandB(H); y < yE; y++) for (let x = 0; x < W; x++) { const i = (y * W + x) * 4, l = x ? -4 : 0, r = x < W - 1 ? 4 : 0, u = y ? -W * 4 : 0, b = y < H - 1 ? W * 4 : 0; for (let c = 0; c < 3; c++) { const q = i + c, gx = a[q + r] - a[q + l], gy = a[q + b] - a[q + u], v = Math.hypot(gx, gy) * 1.6; o[q] = inv ? 255 - v : v; } o[i + 3] = a[i + 3]; } };
 
 /* fl: nazwa, params, process(src,dst,v,cx); bez params = natychmiast */
 const FILTERS = {
@@ -84,8 +106,8 @@ const FILTERS = {
   blur: ['Rozmycie', [], (s, d) => boxBlur(s, d, 1)], blurMore: ['Rozmycie silniejsze', [], (s, d) => boxBlur(s, d, 1, 3)],
   box: ['Rozmycie pudełkowe', [N('r', 'Promień', 1, 500, 10, 1, 'px')], (s, d, v) => boxBlur(s, d, v.r | 0)],
   gaussian: ['Rozmycie gaussowskie', [N('r', 'Promień', 0.1, 250, 4, 0.1, 'px')], (s, d, v, c) => d.data.set(blurCanvasData(s, v.r, c.cache).data)],
-  motion: ['Poruszenie', [N('a', 'Kąt', -90, 90, 0, 1, '°'), N('l', 'Odległość', 1, 500, 20, 1, 'px')], (s, d, v) => { const W = s.width, H = s.height, a = v.a * Math.PI / 180, n = Math.min(80, Math.max(2, v.l | 0)), dx = Math.cos(a) * v.l / n, dy = -Math.sin(a) * v.l / n; for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { let r = 0, g = 0, b = 0, q = 0; for (let k = -n / 2; k <= n / 2; k++) { const i = (clamp(Math.round(y + dy * k), 0, H - 1) * W + clamp(Math.round(x + dx * k), 0, W - 1)) * 4, w = s.data[i + 3]; r += s.data[i] * w; g += s.data[i + 1] * w; b += s.data[i + 2] * w; q += w; } const o = (y * W + x) * 4; if (q) { d.data[o] = r / q; d.data[o + 1] = g / q; d.data[o + 2] = b / q; } d.data[o + 3] = q / (Math.floor(n / 2) * 2 + 1); } }, 1],
-  radial: ['Rozmycie promieniste', [N('n', 'Wartość', 1, 100, 10), { key: 'm', type: 'select', label: 'Metoda', value: 'spin', options: [['spin', 'Obrót'], ['zoom', 'Powiększenie']] }], (s, d, v) => { const W = s.width, H = s.height, cx = W / 2, cy = H / 2, S = 24; for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { let r = 0, g = 0, b = 0, a = 0; const dx = x - cx, dy = y - cy; for (let k = 0; k < S; k++) { const t = (k / (S - 1) - 0.5) * v.n / 100; let u, w; if (v.m === 'spin') { const q = t * 0.8, c = Math.cos(q), z = Math.sin(q); u = cx + dx * c - dy * z; w = cy + dx * z + dy * c; } else { const q = 1 + t; u = cx + dx * q; w = cy + dy * q; } const i = (clamp(Math.round(w), 0, H - 1) * W + clamp(Math.round(u), 0, W - 1)) * 4; r += s.data[i]; g += s.data[i + 1]; b += s.data[i + 2]; a += s.data[i + 3]; } const o = (y * W + x) * 4; d.data[o] = r / S; d.data[o + 1] = g / S; d.data[o + 2] = b / S; d.data[o + 3] = a / S; } }, 1],
+  motion: ['Poruszenie', [N('a', 'Kąt', -90, 90, 0, 1, '°'), N('l', 'Odległość', 1, 500, 20, 1, 'px')], (s, d, v) => { const W = s.width, H = s.height, a = v.a * Math.PI / 180, n = Math.min(80, Math.max(2, v.l | 0)), dx = Math.cos(a) * v.l / n, dy = -Math.sin(a) * v.l / n; for (let y = bandA(H), yE = bandB(H); y < yE; y++) for (let x = 0; x < W; x++) { let r = 0, g = 0, b = 0, q = 0; for (let k = -n / 2; k <= n / 2; k++) { const i = (clamp(Math.round(y + dy * k), 0, H - 1) * W + clamp(Math.round(x + dx * k), 0, W - 1)) * 4, w = s.data[i + 3]; r += s.data[i] * w; g += s.data[i + 1] * w; b += s.data[i + 2] * w; q += w; } const o = (y * W + x) * 4; if (q) { d.data[o] = r / q; d.data[o + 1] = g / q; d.data[o + 2] = b / q; } d.data[o + 3] = q / (Math.floor(n / 2) * 2 + 1); } }, 1],
+  radial: ['Rozmycie promieniste', [N('n', 'Wartość', 1, 100, 10), { key: 'm', type: 'select', label: 'Metoda', value: 'spin', options: [['spin', 'Obrót'], ['zoom', 'Powiększenie']] }], (s, d, v) => { const W = s.width, H = s.height, cx = W / 2, cy = H / 2, S = 24; for (let y = bandA(H), yE = bandB(H); y < yE; y++) for (let x = 0; x < W; x++) { let r = 0, g = 0, b = 0, a = 0; const dx = x - cx, dy = y - cy; for (let k = 0; k < S; k++) { const t = (k / (S - 1) - 0.5) * v.n / 100; let u, w; if (v.m === 'spin') { const q = t * 0.8, c = Math.cos(q), z = Math.sin(q); u = cx + dx * c - dy * z; w = cy + dx * z + dy * c; } else { const q = 1 + t; u = cx + dx * q; w = cy + dy * q; } const i = (clamp(Math.round(w), 0, H - 1) * W + clamp(Math.round(u), 0, W - 1)) * 4; r += s.data[i]; g += s.data[i + 1]; b += s.data[i + 2]; a += s.data[i + 3]; } const o = (y * W + x) * 4; d.data[o] = r / S; d.data[o + 1] = g / S; d.data[o + 2] = b / S; d.data[o + 3] = a / S; } }, 1],
   surface: ['Rozmycie powierzchniowe', [N('r', 'Promień', 1, 50, 8, 1, 'px'), N('t', 'Próg', 2, 255, 25)], (s, d, v) => bilateral(s, d, v.r | 0, v.t), 1],
   tilt: ['Tilt-Shift', [N('y', 'Położenie ostrości', 0, 100, 50, 1, '%'), N('w', 'Szerokość ostrości', 0, 100, 20, 1, '%'), N('f', 'Przejście', 1, 100, 25, 1, '%'), N('r', 'Rozmycie', 1, 60, 12, 1, 'px')], (s, d, v, c) => { const B = blurCanvasData(s, v.r, c.cache).data, B2 = blurCanvasData(s, v.r / 3, c.cache).data, W = s.width, H = s.height; for (let y = 0; y < H; y++) { const t = clamp((Math.abs(y / H * 100 - v.y) - v.w / 2) / v.f, 0, 1); for (let i = y * W * 4; i < (y + 1) * W * 4; i++) d.data[i] = t < 0.5 ? s.data[i] + (B2[i] - s.data[i]) * t * 2 : B2[i] + (B[i] - B2[i]) * (t * 2 - 1); } }],
   pinch: ['Ściśnięcie', [N('a', 'Wartość', -100, 100, 50, 1, '%')], (s, d, v) => { const { cx, cy } = polar(s.width, s.height); remap(s, d, (x, y) => { const dx = (x - cx) / cx, dy = (y - cy) / cy, r = Math.hypot(dx, dy); if (r >= 1 || !r) return [x, y]; const k = Math.pow(Math.sin(Math.PI / 2 * r), -v.a / 100); return [cx + dx * k * cx, cy + dy * k * cy]; }); }],
@@ -99,10 +121,10 @@ const FILTERS = {
   despeckle: ['Usuń kurz (Despeckle)', [], (s, d) => median(s, d, 1, 0)],
   dust: ['Kurz i rysy', [N('r', 'Promień', 1, 40, 2, 1, 'px'), N('t', 'Próg', 0, 255, 10)], (s, d, v) => median(s, d, v.r | 0, v.t), 1],
   median: ['Mediana', [N('r', 'Promień', 1, 40, 2, 1, 'px')], (s, d, v) => median(s, d, v.r | 0, 0), 1],
-  denoise: ['Redukuj szum', [N('s', 'Siła', 0, 10, 6), N('k', 'Zachowaj detale', 0, 100, 40, 1, '%')], (s, d, v) => { if (!v.s) return; bilateral(s, d, 5, 4 + v.s * 5); const k = v.k / 100 * 0.6; for (let i = 0; i < d.data.length; i++) d.data[i] += (s.data[i] - d.data[i]) * k; }, 1],
-  halftone: ['Kolorowy raster', [N('r', 'Maks. promień', 3, 60, 8, 1, 'px')], (s, d, v) => { const W = s.width, H = s.height, A = [[108, 0], [162, 1], [90, 2]], a = s.data, o = d.data, p = v.r * 1.6; A.forEach(([deg, c]) => { const q = deg * Math.PI / 180, cs = Math.cos(q), sn = Math.sin(q); for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const u = x * cs + y * sn, w = -x * sn + y * cs, cu = (Math.floor(u / p) + 0.5) * p, cw = (Math.floor(w / p) + 0.5) * p, sx = clamp(Math.round(cu * cs - cw * sn), 0, W - 1), sy = clamp(Math.round(cu * sn + cw * cs), 0, H - 1), dk = 1 - a[(sy * W + sx) * 4 + c] / 255, r = Math.sqrt(dk) * p * 0.72; o[(y * W + x) * 4 + c] = 255 * clamp(Math.hypot(u - cu, w - cw) - r + 0.5, 0, 1); } }); }],
+  denoise: ['Redukuj szum', [N('s', 'Siła', 0, 10, 6), N('k', 'Zachowaj detale', 0, 100, 40, 1, '%')], (s, d, v) => { if (!v.s) return; bilateral(s, d, 5, 4 + v.s * 5); const k = v.k / 100 * 0.6, w4 = s.width * 4; for (let i = bandA(s.height) * w4, e = bandB(s.height) * w4; i < e; i++) d.data[i] += (s.data[i] - d.data[i]) * k; }, 1],
+  halftone: ['Kolorowy raster', [N('r', 'Maks. promień', 3, 60, 8, 1, 'px')], (s, d, v) => { const W = s.width, H = s.height, A = [[108, 0], [162, 1], [90, 2]], a = s.data, o = d.data, p = v.r * 1.6; A.forEach(([deg, c]) => { const q = deg * Math.PI / 180, cs = Math.cos(q), sn = Math.sin(q); for (let y = bandA(H), yE = bandB(H); y < yE; y++) for (let x = 0; x < W; x++) { const u = x * cs + y * sn, w = -x * sn + y * cs, cu = (Math.floor(u / p) + 0.5) * p, cw = (Math.floor(w / p) + 0.5) * p, sx = clamp(Math.round(cu * cs - cw * sn), 0, W - 1), sy = clamp(Math.round(cu * sn + cw * cs), 0, H - 1), dk = 1 - a[(sy * W + sx) * 4 + c] / 255, r = Math.sqrt(dk) * p * 0.72; o[(y * W + x) * 4 + c] = 255 * clamp(Math.hypot(u - cu, w - cw) - r + 0.5, 0, 1); } }); }],
   crystal: ['Krystalizacja', [N('z', 'Rozmiar komórki', 3, 300, 10)], (s, d, v) => cells(s, d, v.z)],
-  fragment: ['Podziel na fragmenty', [], (s, d) => { const W = s.width, H = s.height; for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) for (let c = 0; c < 4; c++) { let q = 0; for (const [a, b] of [[-4, -4], [4, -4], [-4, 4], [4, 4]]) q += s.data[(clamp(y + b, 0, H - 1) * W + clamp(x + a, 0, W - 1)) * 4 + c]; d.data[(y * W + x) * 4 + c] = q / 4; } }],
+  fragment: ['Podziel na fragmenty', [], (s, d) => { const W = s.width, H = s.height; for (let y = bandA(H), yE = bandB(H); y < yE; y++) for (let x = 0; x < W; x++) for (let c = 0; c < 4; c++) { let q = 0; for (const [a, b] of [[-4, -4], [4, -4], [-4, 4], [4, 4]]) q += s.data[(clamp(y + b, 0, H - 1) * W + clamp(x + a, 0, W - 1)) * 4 + c]; d.data[(y * W + x) * 4 + c] = q / 4; } }],
   mosaic: ['Mozaika', [N('z', 'Rozmiar komórki', 2, 200, 10, 1, ' kw.')], (s, d, v) => { const W = s.width, H = s.height, z = v.z | 0; for (let y = 0; y < H; y += z) for (let x = 0; x < W; x += z) { let r = 0, g = 0, b = 0, a = 0, n = 0; const x1 = Math.min(W, x + z), y1 = Math.min(H, y + z); for (let j = y; j < y1; j++) for (let i = x; i < x1; i++) { const k = (j * W + i) * 4, w = s.data[k + 3]; r += s.data[k] * w; g += s.data[k + 1] * w; b += s.data[k + 2] * w; a += w; n++; } for (let j = y; j < y1; j++) for (let i = x; i < x1; i++) { const k = (j * W + i) * 4; if (a) { d.data[k] = r / a; d.data[k + 1] = g / a; d.data[k + 2] = b / a; } d.data[k + 3] = a / n; } } }],
   pointillize: ['Puentylizm', [N('z', 'Rozmiar komórki', 3, 300, 6)], (s, d, v) => cells(s, d, v.z, hexToRgb(App.bg))],
   clouds: ['Chmury', [], (s, d) => { const q = clouds(s.width, s.height, Math.random() * 1e9 | 0), a = hexToRgb(App.fg), b = hexToRgb(App.bg); for (let i = 0; i < q.length; i++) { const t = q[i]; d.data[i * 4] = b.r + (a.r - b.r) * t; d.data[i * 4 + 1] = b.g + (a.g - b.g) * t; d.data[i * 4 + 2] = b.b + (a.b - b.b) * t; d.data[i * 4 + 3] = 255; } }],
@@ -112,26 +134,26 @@ const FILTERS = {
   sharpenMore: ['Wyostrz mocniej', [], (s, d) => convolve(s, d, [0, -1, 0, -1, 5, -1, 0, -1, 0], 3, 1, 0)],
   unsharp: ['Maska wyostrzająca', [N('a', 'Wartość', 1, 500, 100, 1, '%'), N('r', 'Promień', 0.1, 250, 1.5, 0.1, 'px'), N('t', 'Próg', 0, 255, 0)], (s, d, v, c) => { const b = blurCanvasData(s, v.r, c.cache).data, a = v.a / 100; for (let i = 0; i < b.length; i += 4) for (let k = 0; k < 3; k++) { const q = s.data[i + k] - b[i + k]; d.data[i + k] = Math.abs(q) >= v.t ? s.data[i + k] + q * a : s.data[i + k]; } }],
   smartSharpen: ['Inteligentne wyostrzanie', [N('a', 'Wartość', 1, 500, 150, 1, '%'), N('r', 'Promień', 0.1, 64, 1.2, 0.1, 'px'), N('n', 'Redukcja szumu', 0, 100, 10, 1, '%')], (s, d, v, c) => { const b = blurCanvasData(s, v.r, c.cache).data, a = v.a / 100, n = v.n / 100 * 20; for (let i = 0; i < b.length; i += 4) { const q = lum3(s.data[i] - b[i], s.data[i + 1] - b[i + 1], s.data[i + 2] - b[i + 2]), w = Math.sign(q) * Math.max(0, Math.abs(q) - n) * a; for (let k = 0; k < 3; k++) d.data[i + k] = s.data[i + k] + clamp(w, -90, 90); } }],
-  diffuse: ['Dyfuzja', [N('r', 'Promień', 1, 20, 2, 1, 'px')], (s, d, v) => { const q = mkRnd(7), W = s.width, H = s.height; for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const i = (clamp(Math.round(y + (q() * 2 - 1) * v.r), 0, H - 1) * W + clamp(Math.round(x + (q() * 2 - 1) * v.r), 0, W - 1)) * 4, o = (y * W + x) * 4; for (let c = 0; c < 4; c++) d.data[o + c] = s.data[i + c]; } }],
-  emboss: ['Płaskorzeźba', [N('a', 'Kąt', -180, 180, 135, 1, '°'), N('hh', 'Wysokość', 1, 30, 3, 1, 'px'), N('k', 'Wartość', 1, 500, 100, 1, '%')], (s, d, v) => { const W = s.width, H = s.height, a = v.a * Math.PI / 180, dx = Math.round(Math.cos(a) * v.hh / 2), dy = Math.round(-Math.sin(a) * v.hh / 2); for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const p = (clamp(y + dy, 0, H - 1) * W + clamp(x + dx, 0, W - 1)) * 4, q = (clamp(y - dy, 0, H - 1) * W + clamp(x - dx, 0, W - 1)) * 4, o = (y * W + x) * 4; for (let c = 0; c < 3; c++) d.data[o + c] = 128 + (s.data[q + c] - s.data[p + c]) * v.k / 100; } }],
+  diffuse: ['Dyfuzja', [N('r', 'Promień', 1, 20, 2, 1, 'px')], (s, d, v) => { const q = mkRnd(7), W = s.width, H = s.height; for (let y = bandA(H), yE = bandB(H); y < yE; y++) for (let x = 0; x < W; x++) { const i = (clamp(Math.round(y + (q() * 2 - 1) * v.r), 0, H - 1) * W + clamp(Math.round(x + (q() * 2 - 1) * v.r), 0, W - 1)) * 4, o = (y * W + x) * 4; for (let c = 0; c < 4; c++) d.data[o + c] = s.data[i + c]; } }],
+  emboss: ['Płaskorzeźba', [N('a', 'Kąt', -180, 180, 135, 1, '°'), N('hh', 'Wysokość', 1, 30, 3, 1, 'px'), N('k', 'Wartość', 1, 500, 100, 1, '%')], (s, d, v) => { const W = s.width, H = s.height, a = v.a * Math.PI / 180, dx = Math.round(Math.cos(a) * v.hh / 2), dy = Math.round(-Math.sin(a) * v.hh / 2); for (let y = bandA(H), yE = bandB(H); y < yE; y++) for (let x = 0; x < W; x++) { const p = (clamp(y + dy, 0, H - 1) * W + clamp(x + dx, 0, W - 1)) * 4, q = (clamp(y - dy, 0, H - 1) * W + clamp(x - dx, 0, W - 1)) * 4, o = (y * W + x) * 4; for (let c = 0; c < 3; c++) d.data[o + c] = 128 + (s.data[q + c] - s.data[p + c]) * v.k / 100; } }],
   findEdges: ['Znajdź krawędzie', [], (s, d) => edgesOf(s, d, true)], glowEdges: ['Świecące krawędzie', [], (s, d) => edgesOf(s, d, false)],
-  oil: ['Farba olejna', [N('r', 'Stylizacja', 1, 10, 4)], (s, d, v) => { const W = s.width, H = s.height, r = v.r | 0, a = s.data; for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { let best = 1e12, R = 0, G = 0, B = 0; for (let q = 0; q < 4; q++) { const sx = q & 1 ? 0 : -r, sy = q >> 1 ? 0 : -r; let mr = 0, mg = 0, mb = 0, l2 = 0, l1 = 0, n = 0; for (let j = 0; j <= r; j++) { const yy = clamp(y + sy + j, 0, H - 1) * W; for (let i = 0; i <= r; i++) { const k = (yy + clamp(x + sx + i, 0, W - 1)) * 4, l = lum3(a[k], a[k + 1], a[k + 2]); mr += a[k]; mg += a[k + 1]; mb += a[k + 2]; l1 += l; l2 += l * l; n++; } } const vr = l2 / n - (l1 / n) ** 2; if (vr < best) { best = vr; R = mr / n; G = mg / n; B = mb / n; } } const o = (y * W + x) * 4; d.data[o] = R; d.data[o + 1] = G; d.data[o + 2] = B; } }, 1],
+  oil: ['Farba olejna', [N('r', 'Stylizacja', 1, 10, 4)], (s, d, v) => { const W = s.width, H = s.height, r = v.r | 0, a = s.data; for (let y = bandA(H), yE = bandB(H); y < yE; y++) for (let x = 0; x < W; x++) { let best = 1e12, R = 0, G = 0, B = 0; for (let q = 0; q < 4; q++) { const sx = q & 1 ? 0 : -r, sy = q >> 1 ? 0 : -r; let mr = 0, mg = 0, mb = 0, l2 = 0, l1 = 0, n = 0; for (let j = 0; j <= r; j++) { const yy = clamp(y + sy + j, 0, H - 1) * W; for (let i = 0; i <= r; i++) { const k = (yy + clamp(x + sx + i, 0, W - 1)) * 4, l = lum3(a[k], a[k + 1], a[k + 2]); mr += a[k]; mg += a[k + 1]; mb += a[k + 2]; l1 += l; l2 += l * l; n++; } } const vr = l2 / n - (l1 / n) ** 2; if (vr < best) { best = vr; R = mr / n; G = mg / n; B = mb / n; } } const o = (y * W + x) * 4; d.data[o] = R; d.data[o + 1] = G; d.data[o + 2] = B; } }, 1],
   solarize: ['Solaryzacja', [], (s, d) => applyLUT(s, d, mkLUT(i => (i < 128 ? i : 255 - i) * 2))],
   wind: ['Wiatr', [N('l', 'Długość', 2, 100, 25, 1, 'px'), { key: 'dr', type: 'select', label: 'Kierunek', value: 'l', options: [['l', 'Z prawej'], ['r', 'Z lewej']] }], (s, d, v) => { const W = s.width, H = s.height, q = mkRnd(5), dir = v.dr === 'l' ? 1 : -1; for (let y = 0; y < H; y++) { const len = Math.max(1, v.l * q()) | 0; for (let x = 0; x < W; x++) { const o = (y * W + x) * 4; let m = 0; for (let k = 1; k <= len; k += Math.max(1, len >> 3)) { const xx = x + k * dir; if (xx < 0 || xx >= W) break; const i = (y * W + xx) * 4, w = 1 - k / len, l = lum3(s.data[i] - s.data[o], s.data[i + 1] - s.data[o + 1], s.data[i + 2] - s.data[o + 2]) * w; if (l > m) { m = l; for (let c = 0; c < 3; c++) d.data[o + c] = s.data[o + c] + (s.data[i + c] - s.data[o + c]) * w; } } } } }],
   highpass: ['Górnoprzepustowy', [N('r', 'Promień', 0.1, 250, 10, 0.1, 'px')], (s, d, v, c) => { const b = blurCanvasData(s, v.r, c.cache).data; for (let i = 0; i < b.length; i += 4) for (let k = 0; k < 3; k++) d.data[i + k] = s.data[i + k] - b[i + k] + 128; }],
   maximum: ['Maksimum', [N('r', 'Promień', 1, 200, 1, 1, 'px')], (s, d, v) => minmax(s, d, v.r | 0, true)], minimum: ['Minimum', [N('r', 'Promień', 1, 200, 1, 1, 'px')], (s, d, v) => minmax(s, d, v.r | 0, false)],
-  offset: ['Przesunięcie', [N('x', 'Poziomo', -4000, 4000, 100, 1, 'px'), N('y', 'Pionowo', -4000, 4000, 100, 1, 'px'), { key: 'wr', type: 'check', label: 'Zawijaj', value: true }], (s, d, v) => { const W = s.width, H = s.height, a = new Uint32Array(s.data.buffer), b = new Uint32Array(d.data.buffer); for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { let u = x - v.x, w = y - v.y; if (v.wr) { u = ((u % W) + W) % W; w = ((w % H) + H) % H; } b[y * W + x] = u < 0 || w < 0 || u >= W || w >= H ? 0 : a[w * W + u]; } }],
+  offset: ['Przesunięcie', [N('x', 'Poziomo', -4000, 4000, 100, 1, 'px'), N('y', 'Pionowo', -4000, 4000, 100, 1, 'px'), { key: 'wr', type: 'check', label: 'Zawijaj', value: true }], (s, d, v) => { const W = s.width, H = s.height, a = new Uint32Array(s.data.buffer), b = new Uint32Array(d.data.buffer); for (let y = bandA(H), yE = bandB(H); y < yE; y++) for (let x = 0; x < W; x++) { let u = x - v.x, w = y - v.y; if (v.wr) { u = ((u % W) + W) % W; w = ((w % H) + H) % H; } b[y * W + x] = u < 0 || w < 0 || u >= W || w >= H ? 0 : a[w * W + u]; } }],
   sepia: ['Sepia', [N('k', 'Siła', 0, 100, 100, 1, '%')], (s, d, v) => { const k = v.k / 100; eachPx(s, d, (r, g, b) => { PX[0] = r + (0.393 * r + 0.769 * g + 0.189 * b - r) * k; PX[1] = g + (0.349 * r + 0.686 * g + 0.168 * b - g) * k; PX[2] = b + (0.272 * r + 0.534 * g + 0.131 * b - b) * k; }); }],
 };
 function runFilter(id) {
   const [title, params, process, heavy] = FILTERS[id];
-  if (!params.length) { pixelProcess(title, (s, d, c) => process(s, d, {}, c)); App.lastFilter = { title, run: () => runFilter(id) }; }
-  else adjustmentDialog({ title, params, process, heavy: heavy || (App.cur && App.cur.width * App.cur.height > 3e6) });
+  if (!params.length) { if (id !== 'average' && useJobs(1e6)) pixelJob(title, ['filter', id], {}); else pixelProcess(title, (s, d, c) => process(s, d, {}, c)); App.lastFilter = { title, run: () => runFilter(id) }; }
+  else adjustmentDialog({ title, params, process, job: ['filter', id], heavy: heavy || (App.cur && App.cur.width * App.cur.height > 3e6) });
 }
 function customFilter() {
   const T = editTarget(); if (!T) return;
   const ins = Array.from({ length: 25 }, (_, i) => h('input', { type: 'number', value: i === 12 ? 5 : [7, 11, 13, 17].includes(i) ? -1 : 0 })), sc = h('input', { type: 'number', value: 1 }), of = h('input', { type: 'number', value: 0 });
-  openModal({ title: 'Własny filtr', width: 400, content: h('div', { class: 'form' }, h('div', { class: 'matrix' }, ins), h('div', { class: 'row' }, field('Skala', sc), field('Przesunięcie', of))), buttons: [{ label: 'Anuluj' }, { label: 'OK', primary: true, action: () => { const k = ins.map(i => +i.value || 0), run = () => pixelProcess('Własny filtr', (s, d) => convolve(s, d, k, 5, +sc.value || 1, +of.value || 0)); run(); App.lastFilter = { title: 'Własny filtr', run }; } }] });
+  openModal({ title: 'Własny filtr', width: 400, content: h('div', { class: 'form' }, h('div', { class: 'matrix' }, ins), h('div', { class: 'row' }, field('Skala', sc), field('Przesunięcie', of))), buttons: [{ label: 'Anuluj' }, { label: 'OK', primary: true, action: () => { const k = ins.map(i => +i.value || 0), v = { k, n: 5, div: +sc.value || 1, bias: +of.value || 0 }, run = () => (useJobs(1e6) ? pixelJob('Własny filtr', ['conv', 'conv'], v) : pixelProcess('Własny filtr', (s, d) => convolve(s, d, v.k, v.n, v.div, v.bias))); run(); App.lastFilter = { title: 'Własny filtr', run }; } }] });
 }
 function fadeDialog() {
   const d = App.cur, f = d && d.fade;
@@ -144,6 +166,11 @@ function fadeDialog() {
 }
 
 /* ===== Skraplanie ===== */
+function liquifyApply(S, O, { DX, DY, W, H, k }) {
+  const DW = S.width, DH = S.height;
+  const lerp = (A, u, v) => { const x0 = clamp(u | 0, 0, W - 1), y0 = clamp(v | 0, 0, H - 1), x1 = Math.min(W - 1, x0 + 1), y1 = Math.min(H - 1, y0 + 1), a = clamp(u - x0, 0, 1), b = clamp(v - y0, 0, 1); return (A[y0 * W + x0] * (1 - a) + A[y0 * W + x1] * a) * (1 - b) + (A[y1 * W + x0] * (1 - a) + A[y1 * W + x1] * a) * b; };
+  for (let y = bandA(DH), yE = bandB(DH); y < yE; y++) for (let x = 0; x < DW; x++) sampleBilinear(S.data, DW, DH, x + lerp(DX, x * k, y * k) / k, y + lerp(DY, x * k, y * k) / k, O.data, (y * DW + x) * 4, true);
+}
 function openLiquify() {
   const T = editTarget(); if (!T) return;
   commitTool();
@@ -180,10 +207,8 @@ function openLiquify() {
       stop(); if (!ok || !DX.some(v => v) && !DY.some(v => v)) return;
       busy(true, 'Skraplanie…'); await nextFrame();
       try {
-        const S = getData(T.canvas), O = new ImageData(d.width, d.height), DW = d.width, DH = d.height;
-        const lerp = (A, u, v) => { const x0 = clamp(u | 0, 0, W - 1), y0 = clamp(v | 0, 0, H - 1), x1 = Math.min(W - 1, x0 + 1), y1 = Math.min(H - 1, y0 + 1), a = clamp(u - x0, 0, 1), b = clamp(v - y0, 0, 1); return (A[y0 * W + x0] * (1 - a) + A[y0 * W + x1] * a) * (1 - b) + (A[y1 * W + x0] * (1 - a) + A[y1 * W + x1] * a) * b; };
-        for (let y = 0; y < DH; y++) for (let x = 0; x < DW; x++) sampleBilinear(S.data, DW, DH, x + lerp(DX, x * k, y * k) / k, y + lerp(DY, x * k, y * k) / k, O.data, (y * DW + x) * 4, true);
-        if (d.sel) blendByMask(S, O, getData(d.sel)); commitTarget(T, 'Skraplanie', dataToCanvas(O));
+        const O = await jobPixels(T, ['liquify', 'liquify'], { DX, DY, W, H, k });
+        commitTarget(T, 'Skraplanie', dataToCanvas(O));
       } finally { busy(false); }
     },
   });
@@ -216,7 +241,9 @@ function crProcess(src, dst, P, blurBig, blurMid, blurSmall) {
   const vigK = P.vig / 100, grainK = P.grain / 100 * 0.18;
   const cx = W / 2, cy = H / 2, maxD = Math.hypot(cx, cy);
   let seed = 98765;
-  for (let y = 0; y < H; y++) {
+  const yA = bandA(H), yE = bandB(H);
+  if (grainK) for (let i = yA * W; i > 0; i--) seed = (seed * 1103515245 + 12345) & 0x7fffffff; // to samo ziarno niezależnie od podziału na wątki
+  for (let y = yA; y < yE; y++) {
     const dy = (y - cy) / maxD;
     for (let x = 0; x < W; x++) {
       const i = (y * W + x) * 4;
@@ -381,11 +408,8 @@ function openCameraRaw() {
       busy(true, 'Camera Raw: przetwarzanie pełnej rozdzielczości…');
       await nextFrame();
       try {
-        const orig = getData(T.canvas);
-        const bl = crBlurs(T.canvas, 1, P);
-        const out = new ImageData(orig.width, orig.height);
-        crProcess(orig, out, P, bl.big, bl.mid, bl.small);
-        if (d.sel) blendByMask(orig, out, getData(d.sel));
+        const bl = crBlurs(T.canvas, 1, P), sh = i => i && Pool.ok ? Pool.share(i) : i;
+        const out = await jobPixels(T, ['cr', 'cr'], { P: Object.assign({}, P), big: sh(bl.big), mid: sh(bl.mid), small: sh(bl.small) });
         commitTarget(T, 'Camera Raw', dataToCanvas(out)); App.lastFilter = { title: 'Filtr Camera Raw', run: openCameraRaw };
       } finally { busy(false); }
     },

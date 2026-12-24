@@ -305,6 +305,7 @@ function maskFromAlpha(sel, w, hh, invert) {
   return c;
 }
 function lumToAlpha(c) {
+  const hw = GPU.lumToAlpha(c); if (hw) return hw;
   const img = getData(c), a = img.data;
   for (let i = 0; i < a.length; i += 4) { a[i + 3] = (a[i] * 77 + a[i + 1] * 151 + a[i + 2] * 28) >> 8; a[i] = a[i + 1] = a[i + 2] = 255; }
   return dataToCanvas(img);
@@ -548,10 +549,13 @@ function drawNode(cx, L, target, clips) {
 function applyAdjLayer(cx, L, target) {
   const g = target.getContext('2d'), R = cx.R;
   if (R.w < 1 || R.h < 1) return;
-  const src = g.getImageData(R.x, R.y, R.w, R.h), out = new ImageData(R.w, R.h);
-  ADJ[L.adj.type].process(src, out, L.adj.p, { x: R.x, y: R.y });
-  const t = grab(cx.W, cx.H), tg = t.getContext('2d');
-  tg.putImageData(out, R.x, R.y);
+  const hw = GPU.adjust(target, R, L.adj.type, L.adj.p), t = grab(cx.W, cx.H), tg = t.getContext('2d');
+  if (hw) tg.drawImage(hw, 0, 0, R.w, R.h, R.x, R.y, R.w, R.h);
+  else {
+    const src = g.getImageData(R.x, R.y, R.w, R.h), out = new ImageData(R.w, R.h);
+    ADJ[L.adj.type].process(src, out, L.adj.p, { x: R.x, y: R.y });
+    tg.putImageData(out, R.x, R.y);
+  }
   const lv = cx.live;
   if (L.mask && L.maskOn) { tg.globalCompositeOperation = 'destination-in'; tg.drawImage(lv && lv.kind === 'mask' && lv.layerId === L.id ? lumToAlpha(lv.canvas) : maskAlpha(L.mask), 0, 0); resetCtx(tg); }
   const a = L.opacity * L.fill;
@@ -575,6 +579,33 @@ function checkerPattern(g, z) {
   return p;
 }
 
+/* Gotowe pomniejszenia (1/2, 1/4, 1/8…), dzięki którym przesuwanie i lupa nie przeliczają całego obrazu.
+   R = zmieniony obszar, null = cały obraz, undefined = bez zmian */
+const _mips = new WeakMap();
+function mipFor(src, scale, R) {
+  let M = _mips.get(src);
+  if (!M) _mips.set(src, M = { lv: [], ok: 0 });
+  let n = 0; while (scale * 2 ** (n + 1) <= 1 && Math.min(src.width, src.height) >> (n + 1) > 0) n++;
+  if (R === null) M.ok = 0;
+  for (let i = 1, p = src; i <= Math.max(n, R ? M.ok : 0); i++) {
+    const w = Math.ceil(p.width / 2), hh = Math.ceil(p.height / 2), c = M.lv[i] || (M.lv[i] = newCanvas(w, hh)), g = c.getContext('2d'), known = i <= M.ok;
+    if (R) { const x = R.x >> 1, y = R.y >> 1; R = { x, y, w: Math.min(w, Math.ceil((R.x + R.w) / 2)) - x, h: Math.min(hh, Math.ceil((R.y + R.h) / 2)) - y }; }
+    if (!known || R) {
+      const q = known ? R : { x: 0, y: 0, w, h: hh };
+      if (q.w > 0 && q.h > 0) { g.imageSmoothingQuality = 'low'; g.clearRect(q.x, q.y, q.w, q.h); g.drawImage(p, q.x * 2, q.y * 2, q.w * 2, q.h * 2, q.x, q.y, q.w, q.h); }
+      if (!known) M.ok = i;
+    }
+    p = c;
+  }
+  return n ? { c: M.lv[n], k: 2 ** n } : { c: src, k: 1 };
+}
+function drawView(g, img, scale, R) {
+  if (scale >= 1) { if (R !== undefined) _mips.delete(img); g.imageSmoothingQuality = 'high'; g.drawImage(img, 0, 0); return; }
+  const m = mipFor(img, scale, R);
+  g.imageSmoothingQuality = 'low'; g.drawImage(m.c, 0, 0, m.c.width * m.k, m.c.height * m.k);
+}
+let _quickKey = null;
+
 let _raf = 0;
 function requestRender() {
   if (_raf) return;
@@ -594,7 +625,11 @@ function ensureComposite(d) {
   if (!d.needsComposite) return;
   let R = d.dirtyRect;
   if (R) { const x = clamp(Math.floor(R.x), 0, d.width), y = clamp(Math.floor(R.y), 0, d.height); R = { x, y, w: clamp(Math.ceil(R.x + R.w), 0, d.width) - x, h: clamp(Math.ceil(R.y + R.h), 0, d.height) - y }; }
-  if (!R || (R.w > 0 && R.h > 0)) composite(d, d.composite, true, R);
+  if (!R || (R.w > 0 && R.h > 0)) {
+    composite(d, d.composite, true, R);
+    // widok może odświeżyć kilka zmian naraz, dlatego obszary się sumują
+    d.viewDirty = !R || d.viewDirty === null ? null : unionBounds([d.viewDirty, R]);
+  }
   d.needsComposite = false; d.dirtyRect = null;
 }
 
@@ -621,7 +656,7 @@ function renderView() {
   g.clearRect(0, 0, W, H);
   const d = App.cur;
   if (!d) return;
-  if (!d.fitted && cw > 0) { fitView(d, true); d.fitted = true; }
+  if (!d.fitted && cw > 0) { fitView(d, true); d.fitted = true; updateStatus(); updateTabs(); }
   const recomposed = d.needsComposite;
   ensureComposite(d);
   const z = d.zoom;
@@ -631,18 +666,23 @@ function renderView() {
   g.fillRect(0, 0, d.width, d.height);
   g.shadowBlur = 0; g.shadowColor = 'transparent';
   g.imageSmoothingEnabled = z < 1 || (!!d.rot && z < 4);
-  g.imageSmoothingQuality = 'high';
   let img = d.composite;
+  const px = z * dpr, dirty = d.viewDirty; d.viewDirty = undefined;
   if (d.viewChan) { if (recomposed || !d._chan || d._chanK !== d.viewChan) { d._chan = channelCanvas(d.composite, d.viewChan); d._chanK = d.viewChan; } img = d._chan; }
   if (d.viewAlpha) img = d.viewAlpha;
   const M = d.viewMask && activeLayer(d) && activeLayer(d).mask;
   if (M) img = d.live && d.live.kind === 'mask' ? d.live.canvas : M;
-  g.drawImage(img, 0, 0);
+  if (img !== d.composite) { if (dirty !== undefined) _mips.delete(d.composite); drawView(g, img, px, M && d.live && d.live.kind === 'mask' ? null : undefined); }
+  else drawView(g, img, px, dirty);
   if (d.quick) {
+    const fresh = _quickKey !== d.quick || (d.live && d.live.kind === 'quick');
+    if (fresh) {
     const t = temp('quickOv', d.width, d.height), tg = t.getContext('2d');
     tg.fillStyle = '#f00'; tg.fillRect(0, 0, d.width, d.height); tg.globalCompositeOperation = 'destination-out';
     tg.drawImage(d.live && d.live.kind === 'quick' ? lumToAlpha(d.live.canvas) : maskAlpha(d.quick), 0, 0);
-    g.globalAlpha = 0.5; g.drawImage(t, 0, 0); g.globalAlpha = 1;
+    _quickKey = d.live && d.live.kind === 'quick' ? null : d.quick;
+    }
+    g.globalAlpha = 0.5; drawView(g, _temps.quickOv, px, fresh ? null : undefined); g.globalAlpha = 1;
   }
   g.imageSmoothingEnabled = true;
   const S = App.settings;

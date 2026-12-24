@@ -14,6 +14,9 @@ function filesFromArgs(args) {
     .map(a => path.resolve(a));
 }
 
+// wspólna pamięć dla wątków liczących filtry
+app.commandLine.appendSwitch('enable-features', 'SharedArrayBuffer');
+
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
@@ -58,7 +61,7 @@ function createWindow() {
   });
   win.webContents.on('will-navigate', e => e.preventDefault());
   win.webContents.on('before-input-event', (_e, input) => {
-    if (input.type === 'keyDown' && input.key === 'F12') win.webContents.toggleDevTools();
+    if (input.type === 'keyDown' && input.key === 'F12' && input.control && input.shift) win.webContents.toggleDevTools();
   });
 }
 
@@ -70,6 +73,7 @@ async function readEntry(p) {
 ipcMain.handle('dlg:open', async (_e, opts = {}) => {
   const r = await dialog.showOpenDialog(win, {
     title: opts.title || 'Otwórz',
+    defaultPath: opts.folder === 'pictures' ? app.getPath('pictures') : undefined,
     properties: ['openFile', ...(opts.multi ? ['multiSelections'] : [])],
     filters: opts.filters,
   });
