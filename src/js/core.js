@@ -12,50 +12,27 @@ const App = {
 };
 
 const DEFAULT_SETTINGS = {
-  theme: 'dark', accent: 'blue', historyLimit: 50, checkerSize: 8,
+  lang: 'pl', theme: 'dark', accent: '#2f7de1', historyLimit: 50, checkerSize: 8,
   jpgQuality: 92, pixelGrid: true, wheel: 'scroll', recent: [],
   rulers: false, guides: true, grid: false, gridSize: 50, snap: true, extras: true,
   autosave: 5, panels: {},
 };
 
-/* Kolory akcentu: biały tekst na każdym z nich ma kontrast co najmniej 4,5:1 */
-const ACCENTS = {
-  blue: ['Niebieski', '#2563eb'], cyan: ['Morski', '#0e7490'], green: ['Zielony', '#15803d'], olive: ['Oliwkowy', '#4d7c0f'], amber: ['Bursztynowy', '#a16207'], orange: ['Pomarańczowy', '#c2410c'],
-  red: ['Czerwony', '#dc2626'], pink: ['Różowy', '#be185d'], purple: ['Fioletowy', '#9333ea'], indigo: ['Indygo', '#4f46e5'], gray: ['Szary', '#64748b'],
-};
-function accentKey(v) { // dawny dowolny kolor (#rrggbb) -> najbliższy z listy
-  if (Object.hasOwn(ACCENTS, v)) return v;
-  if (!/^#[0-9a-f]{6}$/i.test(v || '') || v.toLowerCase() === '#4c8dff') return 'blue';
-  const hsv = x => { const c = hexToRgb(x); return rgbToHsv(c.r, c.g, c.b); }, q = hsv(v);
-  if (q[1] < 15 || q[2] < 15) return 'gray';
-  const dist = k => { const a = Math.abs(hsv(ACCENTS[k][1])[0] - q[0]); return Math.min(a, 360 - a); };
-  return Object.keys(ACCENTS).filter(k => k !== 'gray').sort((a, b) => dist(a) - dist(b))[0];
-}
-function contrastRatio(a, b) {
-  const L = x => { const c = hexToRgb(x), f = v => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b); }, p = L(a), q = L(b);
-  return (Math.max(p, q) + 0.05) / (Math.min(p, q) + 0.05);
-}
-/* Odcień akcentu na linie, suwaki i napisy: rozjaśniany lub przyciemniany, aż będzie czytelny na tłach motywu */
-function accentLine(ac) {
-  const c = hexToRgb(ac), to = App.settings.theme === 'light' ? 0 : 255, bgs = ['--bg1', '--bg2', '--bg3'].map(k => { const v = css(k).trim(); return v.length === 4 ? '#' + [...v.slice(1)].map(x => x + x).join('') : v; });
-  for (let k = 0; k <= 1; k += 0.02) { const m = v => v + (to - v) * k, x = rgbToHex(m(c.r), m(c.g), m(c.b)); if (bgs.every((b, i) => contrastRatio(x, b) >= (i < 2 ? 4.5 : 3))) return x; }
-  return to ? '#ffffff' : '#000000';
-}
+/* Ustawienia z wersji 2.1 i starszych: nazwy akcentów i motywów -> wspólna paleta (brand.js) */
+const OLD_ACCENTS = { blue: '#2563eb', cyan: '#0e7490', green: '#15803d', olive: '#4d7c0f', amber: '#a16207', orange: '#c2410c', red: '#dc2626', pink: '#be185d', purple: '#9333ea', indigo: '#4f46e5', gray: '#64748b' };
 function loadSettings() {
   try { App.settings = Object.assign({}, DEFAULT_SETTINGS, JSON.parse(localStorage.getItem('imagecut.settings') || '{}')); }
   catch { App.settings = Object.assign({}, DEFAULT_SETTINGS); }
-  App.settings.accent = accentKey(App.settings.accent);
+  const s = App.settings; if (s.theme === 'darker') s.theme = 'black';
+  if (!Brand.isHex(s.accent)) s.accent = Brand.nearest(OLD_ACCENTS[s.accent]);
 }
 function saveSettings() {
   localStorage.setItem('imagecut.settings', JSON.stringify(App.settings));
   applyTheme();
 }
 function applyTheme() {
-  document.documentElement.dataset.theme = App.settings.theme;
-  const st = document.documentElement.style, ac = ACCENTS[App.settings.accent][1];
-  st.setProperty('--ac', ac); st.setProperty('--acl', accentLine(ac));
-  _checker = null;
-  requestRender();
+  LANG.set(App.settings.lang);
+  Brand.apply({ theme: App.settings.theme, accent: App.settings.accent, after: () => { _checker = null; requestRender(); } });
 }
 
 let _uid = 1;
@@ -79,7 +56,7 @@ function blendOptions(sel, withPass) {
 
 function createLayer(w, hgt, name) {
   return {
-    id: uid(), name: name || 'Warstwa', canvas: newCanvas(w, hgt), visible: true, opacity: 1, fill: 1, blend: 'source-over',
+    id: uid(), name: name || Tx('Warstwa'), canvas: newCanvas(w, hgt), visible: true, opacity: 1, fill: 1, blend: 'source-over',
     locked: false, lockA: false, lockP: false, lockM: false, clip: false, parent: null, link: null, color: '',
     mask: null, maskOn: true, maskLink: true, fx: null, ext: null,
     text: null, shape: null, smart: null, fillc: null, adj: null, group: false, open: true,
@@ -87,7 +64,7 @@ function createLayer(w, hgt, name) {
 }
 function createDoc(w, hgt, name) {
   return {
-    id: uid(), name: name || 'Bez tytułu', path: null, width: w, height: hgt, dpi: 72,
+    id: uid(), name: name || Tx('Bez tytułu'), path: null, width: w, height: hgt, dpi: 72,
     layers: [], activeId: null, selIds: [], layerCounter: 0,
     sel: null, selPath: null, selBounds: null, lastSel: null, quick: null, editMask: false,
     guides: { v: [], h: [] }, channels: [], paths: [], work: null, viewChan: null,
@@ -96,7 +73,7 @@ function createDoc(w, hgt, name) {
     composite: newCanvas(w, hgt), needsComposite: true, dirtyRect: null, live: null,
   };
 }
-function nextLayerName(d) { d.layerCounter = (d.layerCounter || 0) + 1; return 'Warstwa ' + d.layerCounter; }
+function nextLayerName(d) { d.layerCounter = (d.layerCounter || 0) + 1; return Tx('Warstwa ') + d.layerCounter; }
 function layerById(d, id) { return d.layers.find(l => l.id === id) || null; }
 function activeLayer(d = App.cur) { return d ? layerById(d, d.activeId) : null; }
 function layerIndex(d, id) { return d.layers.findIndex(l => l.id === id); }
@@ -657,6 +634,7 @@ function renderView() {
   const d = App.cur;
   if (!d) return;
   if (!d.fitted && cw > 0) { fitView(d, true); d.fitted = true; updateStatus(); updateTabs(); }
+  clampView(d);
   const recomposed = d.needsComposite;
   ensureComposite(d);
   const z = d.zoom;
@@ -714,6 +692,11 @@ function renderView() {
     drawPathOverlay(g, z, d);
     if (App.tool && App.tool.id === 'move' && TO.move.controls && !MV.st) drawMoveControls(g, z, d);
   }
+  const el = viewElements(d);
+  if (el.length > 1) { // płótno poza ekranem: pokaż ramki warstw, które z niego wystają
+    const q = viewShift(d, el[0], cw, ch);
+    if (q.x || q.y) { g.beginPath(); el.slice(1).forEach(b => g.rect(b.x, b.y, b.w, b.h)); g.setLineDash([6 / z, 4 / z]); g.strokeStyle = '#1473e6'; g.lineWidth = 1.5 / z; g.stroke(); g.setLineDash([]); }
+  }
   if (App.snapLines.length) {
     g.beginPath(); App.snapLines.forEach(s => { if (s.v != null) { g.moveTo(s.v, -1e5); g.lineTo(s.v, 1e5); } else { g.moveTo(-1e5, s.h); g.lineTo(1e5, s.h); } });
     g.strokeStyle = '#ff2bd6'; g.lineWidth = 1 / z; g.stroke();
@@ -727,6 +710,36 @@ function renderView() {
 function viewSize() { return { w: view.vp.clientWidth, h: view.vp.clientHeight }; }
 function docToView(d, x, y) { const c = Math.cos(d.rot), s = Math.sin(d.rot); return { x: d.panX + (x * c - y * s) * d.zoom, y: d.panY + (x * s + y * c) * d.zoom }; }
 function viewToDoc(d, sx, sy) { const c = Math.cos(d.rot), s = Math.sin(d.rot), x = (sx - d.panX) / d.zoom, y = (sy - d.panY) / d.zoom; return { x: x * c + y * s, y: -x * s + y * c }; }
+/* ---- Granice widoku: na ekranie zawsze zostaje fragment płótna albo widocznej warstwy, która poza nie wystaje ---- */
+const VIEW_KEEP = 40;
+function viewElements(d) {
+  const o = [{ x: 0, y: 0, w: d.width, h: d.height }];
+  for (const L of d.layers) if (L.ext && layerShown(d, L)) o.push({ x: L.ext.x, y: L.ext.y, w: L.ext.c.width, h: L.ext.c.height });
+  return o;
+}
+/* Najmniejsze przesunięcie widoku, po którym prostokąt b (dokument) wystaje na ekran o VIEW_KEEP px lub cały, gdy jest mniejszy */
+function viewShift(d, b, w, vh) {
+  const P = [[b.x, b.y], [b.x + b.w, b.y], [b.x + b.w, b.y + b.h], [b.x, b.y + b.h]].map(q => docToView(d, q[0], q[1]));
+  const r = App.settings.rulers ? 18 : 0, V = [[r, r], [w, r], [w, vh], [r, vh]], ax = [[1, 0], [0, 1]]; let sx = 0, sy = 0;
+  if (d.rot) ax.push([Math.cos(d.rot), Math.sin(d.rot)], [-Math.sin(d.rot), Math.cos(d.rot)]);
+  for (let it = 0; it < 12; it++) {
+    let best = 0, bx = 0, by = 0;
+    for (const [ux, uy] of ax) {
+      const e = P.map(q => (q.x + sx) * ux + (q.y + sy) * uy), v = V.map(q => q[0] * ux + q[1] * uy), e0 = Math.min(...e), e1 = Math.max(...e), v0 = Math.min(...v), v1 = Math.max(...v), need = Math.min(VIEW_KEEP, e1 - e0, v1 - v0);
+      const lo = v0 + need - e1, hi = e0 - (v1 - need), k = lo > hi ? lo : -hi;
+      if (Math.max(lo, hi) > best + 0.01) { best = Math.max(lo, hi); bx = ux * k; by = uy * k; }
+    }
+    if (!best) break; sx += bx; sy += by;
+  }
+  return { x: sx, y: sy };
+}
+function clampView(d) {
+  const { w, h: vh } = viewSize(); if (w < 60 || vh < 60) return;
+  let m = null; for (const b of viewElements(d)) { const q = viewShift(d, b, w, vh); if (!q.x && !q.y) return; if (!m || Math.hypot(q.x, q.y) < Math.hypot(m.x, m.y)) m = q; }
+  d.panX += m.x; d.panY += m.y;
+}
+/* Najmniejsze powiększenie: dłuższy bok obrazu ma co najmniej 100 px na ekranie (mały obraz – 100%) */
+const minZoom = d => clamp(100 / Math.max(d.width, d.height), 0.01, 1);
 function centerOn(d, p, sx, sy) { const q = docToView(d, p.x, p.y); d.panX += sx - q.x; d.panY += sy - q.y; }
 function fitView(d = App.cur, noRender, fill) {
   if (!d) return;
@@ -743,7 +756,7 @@ function setZoom(z, sx, sy) {
   const { w, h: vh } = viewSize();
   if (sx == null) { sx = w / 2; sy = vh / 2; }
   const p = viewToDoc(d, sx, sy);
-  d.zoom = clamp(z, 0.01, 64);
+  d.zoom = clamp(z, Math.min(minZoom(d), Math.max(d.zoom, 0.01)), 64);
   centerOn(d, p, sx, sy);
   requestRender(); updateStatus();
 }

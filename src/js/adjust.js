@@ -94,7 +94,7 @@ const ADJ = {
   invert: { name: 'Odwróć', icon: 'invert', params: [], process(s, d) { applyLUT(s, d, mkLUT(i => 255 - i)); } },
   posterize: { name: 'Posteryzuj', icon: 'poster', params: [N('n', 'Poziomy', 2, 64, 4)], process(s, d, v) { const n = v.n - 1; applyLUT(s, d, mkLUT(i => Math.round(i / 255 * n) / n * 255)); } },
   threshold: { name: 'Próg', icon: 'threshold', params: [N('t', 'Poziom progu', 1, 255, 128)], process(s, d, v) { eachPx(s, d, (r, g, b) => { PX[0] = PX[1] = PX[2] = 30 * r + 59 * g + 11 * b >= v.t * 100 ? 255 : 0; }); } },
-  gradientMap: { name: 'Mapa gradientu', icon: 'gradient', params: [{ key: 'g', type: 'gradient', label: 'Gradient', value: () => defaultGradient() }, { key: 'rev', type: 'check', label: 'Odwróć', value: false }],
+  gradientMap: { name: 'Mapa gradientu', icon: 'gradient', params: [{ key: 'g', type: 'gradient', label: 'Gradient', value: () => defaultGradient() }, { key: 'rev', type: 'check', label: 'Odwróć\u200b', value: false }],
     process(s, d, v) { const L = gradLUT(v.g, v.rev); eachPx(s, d, (r, g, b) => { const i = ((30 * r + 59 * g + 11 * b) / 100 | 0) * 4; PX[0] = L[i]; PX[1] = L[i + 1]; PX[2] = L[i + 2]; }); } },
   selectiveColor: { name: 'Kolor selektywny', icon: 'selective', params: [{ key: 'c', type: 'select', label: 'Kolory', value: 'r', options: [...HUES, ['w', 'Biele'], ['n', 'Neutralne'], ['k', 'Czernie']] }, { ...N('C', 'Cyjan', -100, 100, 0, 1, '%'), per: 'c' }, { ...N('M', 'Karmazyn', -100, 100, 0, 1, '%'), per: 'c' }, { ...N('Y', 'Żółty', -100, 100, 0, 1, '%'), per: 'c' }, { ...N('K', 'Czarny', -100, 100, 0, 1, '%'), per: 'c' }],
     process(src, dst, v) {

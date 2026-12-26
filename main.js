@@ -37,7 +37,7 @@ function createWindow() {
   Menu.setApplicationMenu(null);
   win = new BrowserWindow({
     width: 1440, height: 900, minWidth: 960, minHeight: 600,
-    backgroundColor: '#1b1c1f', title: 'ImageCut',
+    backgroundColor: '#161616', title: 'ImageCut',
     icon: path.join(__dirname, 'build', 'icon.ico'),
     show: false,
     webPreferences: {

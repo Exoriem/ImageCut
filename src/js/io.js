@@ -137,7 +137,7 @@ function lzwDecode(src, expected) {
 
 /* ---- Otwieranie ---- */
 async function openDialog(folder) { // folder: 'pictures' = zacznij w folderze Obrazy, inaczej ostatnio używany
-  const files = await api.openDialog({ title: 'Otwórz obraz lub projekt', multi: true, filters: OPEN_FILTERS, folder });
+  const files = await Dlg.open({ title: 'Otwórz obraz lub projekt', multi: true, filters: OPEN_FILTERS, folder });
   for (const f of files) await openEntry(f);
 }
 async function openPath(p) {
@@ -157,7 +157,7 @@ async function openEntry({ path, name, data }) {
     else {
       const c = await decodeImage(data, ext);
       d = createDoc(c.width, c.height, name);
-      const L = createLayer(c.width, c.height, 'Tło');
+      const L = createLayer(c.width, c.height, Tx('Tło'));
       L.canvas = c;
       d.layers.push(L); d.activeId = L.id; d.selIds = [L.id];
       d.path = path; d.baseName = 'Otwarcie';
@@ -182,7 +182,7 @@ async function openBlobFiles(files, asLayers) {
 }
 async function placeDialog() {
   if (!App.cur) return openDialog();
-  const files = await api.openDialog({ title: 'Umieść obraz', multi: true, filters: [{ name: 'Obrazy', extensions: IMAGE_EXTS }] });
+  const files = await Dlg.open({ title: 'Umieść obraz', multi: true, filters: [{ name: 'Obrazy', extensions: IMAGE_EXTS }] });
   for (const f of files) await placeBytes(f.data, f.name, files.length > 1);
 }
 /* Umieszczony plik staje się obiektem inteligentnym, dopasowanym do kadru */
@@ -198,7 +198,7 @@ async function placeBytes(data, name, noXform) {
   } catch (e) { console.error(e); toast(e.message, 'error'); }
 }
 async function stackFiles() { // Plik > Skrypty > Wczytaj pliki do stosu
-  const files = await api.openDialog({ title: 'Wczytaj pliki do stosu', multi: true, filters: [{ name: 'Obrazy', extensions: IMAGE_EXTS }] }); if (!files.length) return;
+  const files = await Dlg.open({ title: 'Wczytaj pliki do stosu', multi: true, filters: [{ name: 'Obrazy', extensions: IMAGE_EXTS }] }); if (!files.length) return;
   busy(true, 'Wczytywanie…'); try { const cs = []; for (const f of files) cs.push([stripExt(f.name), await decodeImage(f.data, extOf(f.name))]); const W = Math.max(...cs.map(c => c[1].width)), H = Math.max(...cs.map(c => c[1].height)), d = createDoc(W, H, 'Stos'); cs.forEach(([n, c]) => { const L = createLayer(W, H, n); L.canvas.getContext('2d').drawImage(c, 0, 0); d.layers.push(L); }); d.activeId = d.layers[d.layers.length - 1].id; d.selIds = [d.activeId]; addDoc(d); } catch (e) { toast(e.message, 'error'); } finally { busy(false); }
 }
 function placeCanvasAsLayer(img, name, x, y, into) {
@@ -235,7 +235,7 @@ async function saveProject(d = App.cur, saveAs = false) {
   let path = d.path && /\.icut$/i.test(d.path) && !saveAs ? d.path : null;
   if (!path) {
     const base = stripExt(d.name || 'projekt');
-    path = await api.saveDialog({ title: 'Zapisz projekt', defaultPath: (d.path ? dirname(d.path) + '\\' : '') + base + '.icut', filters: [{ name: 'Projekt ImageCut', extensions: ['icut'] }, { name: 'Photoshop (PSD)', extensions: ['psd'] }] });
+    path = await Dlg.save({ title: 'Zapisz projekt', defaultPath: (d.path ? dirname(d.path) + '\\' : '') + base + '.icut', filters: [{ name: 'Projekt ImageCut', extensions: ['icut'] }, { name: 'Photoshop (PSD)', extensions: ['psd'] }] });
     if (!path) return false;
   }
   busy(true, 'Zapisywanie…');
@@ -288,7 +288,7 @@ async function loadProject(data, name, path) {
     }
     d.layers.push(L);
   }
-  if (!d.layers.length) d.layers.push(createLayer(W, H, 'Tło'));
+  if (!d.layers.length) d.layers.push(createLayer(W, H, Tx('Tło')));
   d.activeId = (d.layers[obj.active] || d.layers[d.layers.length - 1]).id; d.selIds = [d.activeId];
   d.layerCounter = obj.layerCounter || d.layers.length;
   d.path = path;
@@ -303,9 +303,9 @@ async function autosaveTick() {
 async function offerRecovery() {
   const l = await api.recoveryList(); if (!l.length) return;
   const ok = await confirmDialog(`Program nie został poprzednio zamknięty prawidłowo. Odzyskać ${l.length === 1 ? 'dokument „' + l[0].name + '”' : 'dokumenty (' + l.length + ')'}?`, { title: 'Odzyskiwanie', ok: 'Odzyskaj', cancel: 'Odrzuć' });
-  for (const r of l) { if (ok) try { const d = await loadProject(r.data, r.name + ' (odzyskany)', null); d.savedId = -1; addDoc(d); } catch (e) { toast(e.message, 'error'); } await api.recoveryClear(r.id); }
+  for (const r of l) { if (ok) try { const d = await loadProject(r.data, r.name + Tx(' (odzyskany)'), null); d.savedId = -1; addDoc(d); } catch (e) { toast(e.message, 'error'); } await api.recoveryClear(r.id); }
 }
-async function revertDoc() { const d = App.cur; if (!d || !d.path) { toast('Dokument nie był jeszcze zapisany', 'warn'); return; } if (isDirty(d) && !(await confirmDialog('Przywrócić wersję z dysku? Tę operację można cofnąć.', { title: 'Przywróć' }))) return; try { const f = await api.readFile(d.path), e = extOf(f.name), n = e === 'icut' ? await loadProject(f.data, f.name, d.path) : e === 'psd' ? await loadPSD(f.data, f.name) : (() => null)(); let s = n; if (!s) { const c = await decodeImage(f.data, e); s = createDoc(c.width, c.height, d.name); const L = createLayer(c.width, c.height, 'Tło'); L.canvas = c; s.layers = [L]; s.activeId = L.id; s.selIds = [L.id]; } const before = snap(d); restore(d, snap(s)); pushState(d, 'Przywrócenie', before); d.savedId = currentStateId(d); refreshUI(); fitView(); } catch (e) { toast(e.message, 'error'); } }
+async function revertDoc() { const d = App.cur; if (!d || !d.path) { toast('Dokument nie był jeszcze zapisany', 'warn'); return; } if (isDirty(d) && !(await confirmDialog('Przywrócić wersję z dysku? Tę operację można cofnąć.', { title: 'Przywróć' }))) return; try { const f = await api.readFile(d.path), e = extOf(f.name), n = e === 'icut' ? await loadProject(f.data, f.name, d.path) : e === 'psd' ? await loadPSD(f.data, f.name) : (() => null)(); let s = n; if (!s) { const c = await decodeImage(f.data, e); s = createDoc(c.width, c.height, d.name); const L = createLayer(c.width, c.height, Tx('Tło')); L.canvas = c; s.layers = [L]; s.activeId = L.id; s.selIds = [L.id]; } const before = snap(d); restore(d, snap(s)); pushState(d, 'Przywrócenie', before); d.savedId = currentStateId(d); refreshUI(); fitView(); } catch (e) { toast(e.message, 'error'); } }
 
 /* ---- Eksport ---- */
 function encodeBMP(img) {
@@ -453,7 +453,7 @@ function exportDialog(quickFmt) {
         const F = EXPORT_FORMATS[st.fmt];
         const base = stripExt(d.name || 'obraz');
         const defaultPath = (d.path ? dirname(d.path) + '\\' : '') + base + '.' + F.ext;
-        const path = await api.saveDialog({ title: 'Eksportuj jako ' + st.fmt.toUpperCase(), defaultPath, filters: [{ name: st.fmt.toUpperCase(), extensions: F.ext === 'jpg' ? ['jpg', 'jpeg'] : F.ext === 'tif' ? ['tif', 'tiff'] : [F.ext] }] });
+        const path = await Dlg.save({ title: 'Eksportuj jako ' + st.fmt.toUpperCase(), defaultPath, filters: [{ name: st.fmt.toUpperCase(), extensions: F.ext === 'jpg' ? ['jpg', 'jpeg'] : F.ext === 'tif' ? ['tif', 'tiff'] : [F.ext] }] });
         if (!path) return false;
         busy(true, 'Eksportowanie…');
         try {
@@ -514,7 +514,7 @@ async function newFromClipboard() {
   newFromCanvas(c, 'Ze schowka');
 }
 function newFromCanvas(c, name) {
-  const d = createDoc(c.width, c.height, name), L = createLayer(c.width, c.height, 'Tło'); L.canvas = cloneCanvas(c);
+  const d = createDoc(c.width, c.height, name), L = createLayer(c.width, c.height, Tx('Tło')); L.canvas = cloneCanvas(c);
   d.layers.push(L); d.activeId = L.id; d.selIds = [L.id];
   addDoc(d);
 }

@@ -10,7 +10,7 @@ Szybki edytor obrazów dla Windows z warstwami. Autor: [Exoriem](https://github.
 
 ## Dla osób z Photoshopa
 
-Menu (Plik, Edycja, Obraz, Warstwa, Tekst, Zaznacz, Filtr, Widok, Okno, Pomoc), pasek narzędzi z grupami, pasek opcji, panele po prawej i skróty klawiszowe są rozmieszczone tak jak w polskim Photoshopie. Pełna lista skrótów: **F1**.
+Menu (Plik, Edycja, Obraz, Warstwa, Tekst, Zaznacz, Filtr, Widok, Okno, Pomoc), pasek narzędzi z grupami, pasek opcji, panele po prawej i skróty klawiszowe są rozmieszczone tak jak w polskim Photoshopie. Pełna lista skrótów: **F1**. Ustawienia (**Ctrl+,**): polski lub angielski, pięć motywów, kolor akcentu, kółko myszy, siatka, historia i kopie zapasowe.
 
 ## Funkcje
 

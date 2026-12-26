@@ -82,7 +82,7 @@ function drawTextTo(g, t) {
     g.restore();
   });
 }
-const textName = s => (s.replace(/\s+/g, ' ').trim().slice(0, 30) || 'Tekst');
+const textName = s => (s.replace(/\s+/g, ' ').trim().slice(0, 30) || (LANG.en ? 'Text' : 'Tekst'));
 
 /* ---- Odtwarzanie rastra z danych wektorowych ---- */
 function rebuildLayer(L, W, H) {

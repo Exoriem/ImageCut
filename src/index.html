@@ -4,6 +4,7 @@
   <meta charset="UTF-8">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'">
   <title>ImageCut</title>
+  <link rel="stylesheet" href="css/brand.css">
   <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
@@ -33,22 +34,7 @@
         <canvas id="ruler-h" class="ruler"></canvas>
         <canvas id="ruler-v" class="ruler"></canvas>
         <div id="ruler-c"></div>
-        <div id="welcome">
-          <button class="btn small" id="w-back">← <span></span></button>
-          <div class="welcome-box">
-            <div class="welcome-head"><span class="logo big"></span><div><h1>ImageCut</h1><p>Szybki edytor obrazów z warstwami</p></div></div>
-            <div class="welcome-actions">
-              <button class="wbtn" id="w-new"><span class="ico" data-i="plus"></span><b>Nowy dokument</b><small>Ctrl+N</small></button>
-              <button class="wbtn" id="w-open"><span class="ico" data-i="folder"></span><b>Otwórz plik</b><small>Ctrl+O</small></button>
-              <button class="wbtn" id="w-clip"><span class="ico" data-i="clipboard"></span><b>Ze schowka</b><small>Ctrl+Alt+V</small></button>
-            </div>
-            <div class="drop-hint">…lub przeciągnij tu zdjęcia (PNG, JPG, WEBP, GIF, BMP, TIFF, SVG, ICO, AVIF), plik <b>PSD</b> albo projekt <b>.icut</b></div>
-            <div id="recent-wrap">
-              <div class="section-title">Ostatnio otwierane</div>
-              <div id="recent-list"></div>
-            </div>
-          </div>
-        </div>
+        <div id="welcome"></div>
       </div>
       <footer id="statusbar">
         <input id="zoom-input" type="text" title="Powiększenie">
@@ -69,6 +55,8 @@
   <div id="busy"><div class="spinner"></div><span>Przetwarzanie…</span></div>
   <div id="drop-overlay"><div>Upuść, aby otworzyć<small>Upuść na otwarty dokument z Shift lub na panel warstw, aby umieścić jako warstwę</small></div></div>
 
+  <script src="js/brand.js"></script>
+  <script src="js/lang.js"></script>
   <script src="js/util.js"></script>
   <script src="js/core.js"></script>
   <script src="js/gpu.js"></script>

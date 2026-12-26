@@ -29,6 +29,10 @@ function h(tag, attrs, ...kids) {
   return e;
 }
 
+/* Okna plików Windows: tytuł i nazwy typów w wybranym języku */
+const _dlg = o => ({ ...o, title: Tx(o.title), filters: o.filters && o.filters.map(f => ({ ...f, name: Tx(f.name) })) });
+const Dlg = { open: o => api.openDialog(_dlg(o)), save: o => api.saveDialog(_dlg(o)) };
+
 /* ---- Canvas ---- */
 function newCanvas(w, hgt) {
   const c = document.createElement('canvas');
@@ -162,7 +166,7 @@ function nextFrame() { return new Promise(r => requestAnimationFrame(() => setTi
 /* ---- Modale ---- */
 const Modal = { stack: [], get open() { return this.stack.length > 0; }, get top() { return this.stack[this.stack.length - 1]; } };
 
-function openModal({ title, content, buttons = [], width, onClose, className, noPrimaryEnter }) {
+function openModal({ title, content, buttons = [], width, onClose, className, noPrimaryEnter, bare }) {
   const overlay = h('div', { class: 'modal-overlay' });
   const box = h('div', { class: 'modal ' + (className || ''), style: width ? { width: width + 'px' } : null });
   let closed = false;
@@ -190,8 +194,8 @@ function openModal({ title, content, buttons = [], width, onClose, className, no
     }, b.label);
     foot.append(btn);
   });
-  box.append(head, body);
-  if (buttons.length) box.append(foot);
+  if (bare) box.append(bare); // własny układ okna, bez nagłówka i stopki
+  else { box.append(head, body); if (buttons.length) box.append(foot); }
   overlay.append(box);
   $('#modal-root').append(overlay);
   head.addEventListener('pointerdown', e => { // przeciąganie okna
@@ -204,13 +208,14 @@ function openModal({ title, content, buttons = [], width, onClose, className, no
   });
   Object.assign(api, {
     close, box, body, overlay, noPrimaryEnter,
-    primary() { const i = buttons.findIndex(b => b.primary); if (i >= 0) foot.children[i].click(); },
+    primary() { const i = buttons.findIndex(b => b.primary); if (i >= 0) foot.children[i].click(); else if (bare) bare.querySelector('.b-foot .primary').click(); },
     cancel() { close(false); },
   });
   Modal.stack.push(api);
   setTimeout(() => {
     const f = box.querySelector('[autofocus]') || box.querySelector('input[type=text],input[type=number],textarea,select');
-    if (f) { f.focus(); if (f.select && f.tagName === 'INPUT') f.select(); }
+    if (bare) bare.focus();
+    else if (f) { f.focus(); if (f.select && f.tagName === 'INPUT') f.select(); }
   }, 30);
   return api;
 }
