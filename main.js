@@ -2,11 +2,14 @@
 const { app, BrowserWindow, ipcMain, dialog, shell, clipboard, nativeImage, Menu, ClipboardItem } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const { execFile } = require('child_process');
 
-const OPENABLE = /\.(icut|png|jpe?g|jfif|gif|bmp|webp|ico|svg|avif|tiff?|psd)$/i;
+const EXTS = ['icut', 'png', 'jpg', 'jpeg', 'jfif', 'gif', 'bmp', 'webp', 'ico', 'svg', 'avif', 'tif', 'tiff', 'psd'];
+const OPENABLE = new RegExp(`\\.(${EXTS.join('|')})$`, 'i');
 let win = null;
 let allowClose = false;
 let pendingFiles = [];
+let pageReady = false; // okno odebrało pliki startowe i samo przyjmuje następne
 
 function filesFromArgs(args) {
   return args
@@ -23,11 +26,9 @@ if (!app.requestSingleInstanceLock()) {
   pendingFiles = filesFromArgs(process.argv.slice(1));
   app.on('second-instance', (_e, argv) => {
     const files = filesFromArgs(argv.slice(1));
-    if (win) {
-      if (win.isMinimized()) win.restore();
-      win.focus();
-      files.forEach(f => win.webContents.send('app:open-path', f));
-    }
+    // kilka plików zaznaczonych w Eksploratorze to kilka uruchomień naraz: te sprzed startu okna czekają w kolejce
+    if (pageReady) files.forEach(f => win.webContents.send('app:open-path', f)); else pendingFiles.push(...files);
+    if (win && win.isVisible()) { if (win.isMinimized()) win.restore(); win.focus(); }
   });
   app.whenReady().then(createWindow);
   app.on('window-all-closed', () => app.quit());
@@ -136,7 +137,24 @@ ipcMain.handle('rec:clear', async (_e, id) => { if (!id) return; await fs.promis
 ipcMain.handle('rec:list', async () => { try { const f = (await fs.promises.readdir(recDir())).filter(x => x.endsWith('.icut')); return await Promise.all(f.map(async x => ({ id: x.slice(0, -5), name: await fs.promises.readFile(path.join(recDir(), x + '.name'), 'utf8').catch(() => 'Dokument'), data: await fs.promises.readFile(path.join(recDir(), x)) }))); } catch { return []; } });
 ipcMain.on('win:fullscreen', (_e, on) => { if (win) win.setFullScreen(!!on); });
 
-ipcMain.handle('app:initial-files', () => { const f = pendingFiles; pendingFiles = []; return f; });
+/* „Otwórz w ImageCut” pod prawym przyciskiem myszy w Eksploratorze: tylko konto użytkownika, bez uprawnień administratora, odwracalne */
+const menuKey = ext => `HKEY_CURRENT_USER\\Software\\Classes\\SystemFileAssociations\\.${ext}\\shell\\ImageCut`;
+const reg = (...args) => new Promise(res => execFile(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'reg.exe'), args, { windowsHide: true }, err => res(!err)));
+const menuOn = () => reg('query', menuKey('png'));
+async function setMenu(on, label) {
+  const q = s => '"' + String(s).replace(/[\\"]/g, '\\$&') + '"', exe = process.execPath;
+  const command = [exe, ...(app.isPackaged ? [] : [app.getAppPath()]), '%1'].map(x => `"${x}"`).join(' ');
+  const rows = EXTS.flatMap(e => on ? [`[${menuKey(e)}]`, '@=' + q(label), '"Icon"=' + q(exe), `[${menuKey(e)}\\command]`, '@=' + q(command)] : [`[-${menuKey(e)}]`]);
+  const file = path.join(app.getPath('temp'), `imagecut-menu-${process.pid}.reg`);
+  await fs.promises.writeFile(file, '\ufeff' + ['Windows Registry Editor Version 5.00', '', ...rows, ''].join('\r\n'), 'utf16le');
+  try { await reg('import', file); } finally { await fs.promises.rm(file, { force: true }); }
+}
+ipcMain.handle('menu:get', menuOn);
+ipcMain.handle('menu:set', async (_e, on, label) => { await setMenu(!!on, label); return menuOn(); });
+// po przeniesieniu programu do innego folderu wpis wskazywałby stare miejsce
+ipcMain.handle('menu:refresh', async (_e, label) => { if (await menuOn() && !(await reg('query', menuKey('png') + '\\command', '/d', '/f', process.execPath))) await setMenu(true, label); });
+
+ipcMain.handle('app:initial-files', () => { pageReady = true; const f = pendingFiles; pendingFiles = []; return f; });
 ipcMain.handle('app:version', () => app.getVersion());
 ipcMain.on('win:title', (_e, t) => { if (win) win.setTitle(String(t)); });
 ipcMain.on('app:close-confirmed', () => { allowClose = true; if (win) win.close(); });

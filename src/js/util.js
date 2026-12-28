@@ -360,4 +360,32 @@ const ICONS = {
 function icon(name, size = 18) {
   return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${ICONS[name] || ''}</svg>`;
 }
+
+/* ---- Kursory narzędzi: dokładny znacznik w miejscu kliknięcia + ikona narzędzia u góry po prawej ----
+   Całość mieści się w 32×32 px, bo większych kursorów Chromium nie pokazuje przy krawędzi okna. */
+const CUR_MARKS = { // [x, y punktu wskazującego, ciemny rysunek, jasny obrys pod nim]
+  target: [8, 23, 'M8.5 16v4M8.5 27v4M1 23.5h4M12 23.5h4M8 23.5h1'], // próbkowanie koloru: celownik z punktem
+  cross: [8, 23, 'M8.5 18v11M3 23.5h11'], // początek obszaru
+  dot: [8, 23, 'M8 23.5h1M12 23.5a3.5 3.5 0 1 1-7 0a3.5 3.5 0 1 1 7 0z'], // rysowanie od ręki
+  node: [8, 23, 'M8 23.5h1M5.5 20.5h6v6h-6z'], // punkt ścieżki
+  row: [8, 23, 'M1 23.5h15M8.5 20v2M8.5 25v2'], col: [8, 23, 'M8.5 16v15M5 23.5h2M10 23.5h2'],
+  ibeam: [8, 23, 'M8.5 17v13M5.5 16.5h2l1 1 1-1h2M5.5 30.5h2l1-1 1 1h2M7 26.5h3'],
+  arrow: [3, 12, 'M3.5 12.5v13l3-2.800 2 4.800 2.200-1-2-4.700h4.300z', '#111'], arrowW: [3, 12, 'M3.5 12.5v13l3-2.800 2 4.800 2.200-1-2-4.700h4.300z', '#fff'],
+};
+const cursorIcon = (name, at) => { const p = ICONS[name] || '', bold = p.replace(/ (stroke-width|stroke-dasharray|opacity|fill-opacity)="[^"]*"/g, ''); return `<svg xmlns="http://www.w3.org/2000/svg" ${at} width="17" height="17" viewBox="-1 -1 26 26" fill="none" stroke-linecap="round" stroke-linejoin="round"><g color="#fff" stroke="#fff" stroke-width="5.500">${bold}</g><g color="#111" stroke="#111" stroke-width="2">${p}</g></svg>`; };
+const _cursors = {}, _cursorImgs = {};
+function toolCursor(mark, name) {
+  const key = mark + '|' + name; if (_cursors[key]) return _cursors[key];
+  const [x, y, path, fill] = CUR_MARKS[mark], svg = `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32" fill="none"><path d="${path}" stroke="#fff" stroke-width="3" stroke-linejoin="round" stroke-opacity=".950"/><path d="${path}" stroke="#111" fill="${fill || 'none'}"/>${cursorIcon(name, 'x="15" y="0"')}</svg>`;
+  return (_cursors[key] = `url("data:image/svg+xml,${encodeURIComponent(svg)}") ${x} ${y}, ${fill ? 'default' : mark === 'ibeam' ? 'text' : 'crosshair'}`);
+}
+/* Pędzle mają okrąg rozmiaru rysowany na kanwie – ikona stoi przy jego krawędzi, żeby nie zasłaniać malowanego miejsca */
+function drawBrushCursor(g, X, Y, r, name) {
+  let im = _cursorImgs[name]; if (!im) { im = _cursorImgs[name] = new Image(); im.onload = () => requestRender(); im.src = 'data:image/svg+xml,' + encodeURIComponent(cursorIcon(name, '')); }
+  const m = g.getTransform(), k = window.devicePixelRatio || 1, x = (m.a * X + m.c * Y + m.e) / k, y = (m.b * X + m.d * Y + m.f) / k, R = r * Math.hypot(m.a, m.b) / k, o = clamp(R * 0.71 + 1, 6, 64);
+  g.save(); g.setTransform(k, 0, 0, k, 0, 0); g.globalAlpha = 1;
+  if (R >= 6) { g.fillStyle = '#fff'; g.fillRect(x - 1.5, y - 1.5, 3, 3); g.fillStyle = '#111'; g.fillRect(x - 0.5, y - 0.5, 1, 1); }
+  if (im.complete && im.naturalWidth) g.drawImage(im, Math.round(x + o), Math.round(y - o - 17), 17, 17);
+  g.restore();
+}
 function iconEl(name, size) { const s = h('span', { class: 'ico', html: icon(name, size) }); return s; }

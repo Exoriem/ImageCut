@@ -230,7 +230,7 @@ const TRANSFORM = {
     const num = (k, l, fn, u) => { const n = h('input', { type: 'number', step: k === 'a' ? 0.1 : 1, onchange: () => { if (n.value !== '') fn(+n.value, get()); } }); n.k = k; return [h('label', { class: 'opt-num' }, l, n, u)]; };
     const loc = m => { const pl = mat3pt(mat3inv(st.M), st.pivot.x, st.pivot.y); st.M = mat3mul(st.M, about(pl, m)); this.update(); };
     const link = h('button', { class: 'icon-btn' + (TO.transform.link ? ' on' : ''), title: 'Zachowaj proporcje', html: icon('link', 15), onclick: () => { TO.transform.link = !TO.transform.link; saveToolOptions(); link.classList.toggle('on', TO.transform.link); } });
-    bar.append(...num('x', 'X:', (v, g) => this.apply(T3(v - g.x, 0)), 'px'), ...num('y', 'Y:', (v, g) => this.apply(T3(0, v - g.y)), 'px'), sep(), ...num('w', 'S:', (v, g) => loc(S3((v || 1) / g.w, TO.transform.link ? (v || 1) / g.w : 1)), '%'), link, ...num('h', 'W:', (v, g) => loc(S3(TO.transform.link ? (v || 1) / g.h : 1, (v || 1) / g.h)), '%'), sep(), ...num('a', '∠', (v, g) => this.apply(about(st.pivot, R3((v - g.a) * Math.PI / 180))), '°'), h('span', { class: 'grow' }), ...okCancel(() => this.finish(false), () => this.finish(true)));
+    bar.append(...num('x', 'X:', (v, g) => this.apply(T3(v - g.x, 0)), 'px'), ...num('y', 'Y:', (v, g) => this.apply(T3(0, v - g.y)), 'px'), sep(), ...num('w', 'S:', (v, g) => loc(S3((v || 1) / g.w, TO.transform.link ? (v || 1) / g.w : 1)), '%'), link, ...num('h', 'W:', (v, g) => loc(S3(TO.transform.link ? (v || 1) / g.h : 1, (v || 1) / g.h)), '%'), sep(), ...num('a', '∠', (v, g) => this.apply(about(st.pivot, R3((v - g.a) * Math.PI / 180))), '°'), sep(), ...okCancel(() => this.finish(false), () => this.finish(true)));
     this.bar = () => { const v = get(); $$('input[type=number]', bar).forEach(n => { if (document.activeElement !== n) n.value = Math.round(v[n.k] * 100) / 100; }); }; this.bar();
   },
   overlay(g, z) {
@@ -244,6 +244,8 @@ const TRANSFORM = {
 };
 App.preRender.push(() => TRANSFORM.render());
 const CUR_ROTATE = `url("data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke-linecap="round"><path id="a" d="M5 17A9 9 0 0 1 19 17M5 17V11M5 17H11M19 17V11M19 17H13" stroke="#fff" stroke-width="5"/><path d="M5 17A9 9 0 0 1 19 17M5 17V11M5 17H11M19 17V11M19 17H13" stroke="#000" stroke-width="2"/></svg>')}") 11 11, crosshair`;
-function okCancel(no, yes) { return [h('button', { class: 'icon-btn cancel', title: 'Anuluj (Esc)', html: icon('ban', 18), onclick: no }), h('button', { class: 'icon-btn ok', title: 'Zatwierdź (Enter)', html: icon('check', 18), onclick: yes })]; }
+/* Przyciski Anuluj i Zatwierdź na pasku opcji; okState wyłącza je, gdy nie ma czego zatwierdzać */
+function okCancel(no, yes, key = 'Enter') { return [h('span', { class: 'okc' }, h('button', { class: 'btn small cancel', title: 'Anuluj (Esc)', onclick: no }, 'Anuluj'), h('button', { class: 'btn small primary ok', title: `Zatwierdź (${key})`, onclick: yes }, 'Zatwierdź'))]; }
+function okState(no, yes) { const c = $('#optionsbar .okc'); if (c) { c.firstChild.disabled = !no; c.lastChild.disabled = !yes; } }
 /* Jednorazowe przekształcenie bez wchodzenia w tryb */
 function quickXform(name, make) { TRANSFORM.start(); if (!TRANSFORM.st) return; TRANSFORM.apply(make(TRANSFORM.st.pivot)); TRANSFORM.finish(true); const d = App.cur; if (d.history[d.hIndex]) { d.history[d.hIndex].name = name; updateHistoryPanel(); } }

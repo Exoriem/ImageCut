@@ -13,7 +13,7 @@ const App = {
 
 const DEFAULT_SETTINGS = {
   lang: 'pl', theme: 'dark', accent: '#2f7de1', historyLimit: 50, checkerSize: 8,
-  jpgQuality: 92, pixelGrid: true, wheel: 'scroll', recent: [],
+  jpgQuality: 92, pixelGrid: true, wheel: 'scroll', rev: 1, recent: [],
   rulers: false, guides: true, grid: false, gridSize: 50, snap: true, extras: true,
   autosave: 5, panels: {},
 };
@@ -21,7 +21,8 @@ const DEFAULT_SETTINGS = {
 /* Ustawienia z wersji 2.1 i starszych: nazwy akcentów i motywów -> wspólna paleta (brand.js) */
 const OLD_ACCENTS = { blue: '#2563eb', cyan: '#0e7490', green: '#15803d', olive: '#4d7c0f', amber: '#a16207', orange: '#c2410c', red: '#dc2626', pink: '#be185d', purple: '#9333ea', indigo: '#4f46e5', gray: '#64748b' };
 function loadSettings() {
-  try { App.settings = Object.assign({}, DEFAULT_SETTINGS, JSON.parse(localStorage.getItem('imagecut.settings') || '{}')); }
+  try { const old = JSON.parse(localStorage.getItem('imagecut.settings') || '{}'); if (!old.rev) delete old.wheel; // wersja 1.0 zapisywała powiększanie kółkiem jako domyślne
+    App.settings = Object.assign({}, DEFAULT_SETTINGS, old); }
   catch { App.settings = Object.assign({}, DEFAULT_SETTINGS); }
   const s = App.settings; if (s.theme === 'darker') s.theme = 'black';
   if (!Brand.isHex(s.accent)) s.accent = Brand.nearest(OLD_ACCENTS[s.accent]);

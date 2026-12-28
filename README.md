@@ -20,7 +20,7 @@ Menu (Plik, Edycja, Obraz, Warstwa, Tekst, Zaznacz, Filtr, Widok, Okno, Pomoc), 
 - **Zaznaczenie**: Zaznacz i maskuj, zakres kolorów, temat, szybka maska, kanały alfa, ścieżki
 - **Korekty i filtry**: Camera Raw, Skraplanie, krzywe, poziomy, tablice LUT (.cube), ponad 40 filtrów, wypełnianie z uwzględnieniem zawartości
 - **Panele**: Kolor, Próbki, Gradienty, Wzorki, Właściwości, Dopasowania, Warstwy, Kanały, Ścieżki, Historia z migawkami, Ustawienia pędzla, Znak, Akapit, Nawigator, Histogram, Informacje
-- **Pliki**: PNG, JPG, WEBP, GIF, BMP, TIFF, SVG, ICO, AVIF oraz PSD; projekt `.icut` zachowuje wszystko; automatyczna kopia zapasowa niezapisanych dokumentów
+- **Pliki**: PNG, JPG, WEBP, GIF, BMP, TIFF, SVG, ICO, AVIF oraz PSD; projekt `.icut` zachowuje wszystko; automatyczna kopia zapasowa niezapisanych dokumentów; „Otwórz w ImageCut” pod prawym przyciskiem myszy w Eksploratorze (włącza się w Ustawieniach, zakładka „Wydajność i pliki”)
 
 ## Ograniczenia
 

@@ -465,6 +465,10 @@ Odbij w poziomie|Flip Horizontal
 Odbij w pionie|Flip Vertical
 Zdefiniuj wzorek|Define Pattern
 Skróty klawiszowe|Keyboard Shortcuts
+Otwórz w ImageCut|Open in ImageCut
+„Otwórz w ImageCut” w menu plików|“Open in ImageCut” in file menu
+Pod prawym przyciskiem myszy na zdjęciach, plikach PSD i .icut.|When you right-click images, PSD and .icut files.
+Nie udało się zmienić menu w Windowsie|Could not change the Windows menu
 Ustawienia|Settings
 Obraz|Image
 Dopasowania|Adjustments
@@ -1145,7 +1149,7 @@ Rodzina fontów|Font Family
 Szukaj fontu|Search fonts
 Zmiana tekstu|Edit Text
 Tekst poziomy|Horizontal Type Tool
-Klik = tekst punktowy, przeciągnięcie = akapit w ramce. Ctrl+Enter lub ✓ zatwierdza, Esc anuluje, Ctrl+przeciągnij przesuwa|Click = point text, drag = paragraph in a box. Ctrl+Enter or ✓ commits, Esc cancels, Ctrl+drag moves
+Klik = tekst punktowy, przeciągnięcie = akapit w ramce. Ctrl+Enter zatwierdza, Esc anuluje, Ctrl+przeciągnij przesuwa|Click = point text, drag = paragraph in a box. Ctrl+Enter commits, Esc cancels, Ctrl+drag moves
 Styl fontu|Font Style
 Kolor tekstu|Text Color
 Panel Znak i Akapit|Character and Paragraph Panels
@@ -1245,7 +1249,7 @@ Obszar roboczy|Workspace
 Kółko myszy|Mouse wheel
 Przewija obraz|Scrolls the image
 Powiększa obraz|Zooms the image
-Alt lub Ctrl zmienia działanie kółka.|Alt or Ctrl switches what the wheel does.
+Ctrl + kółko powiększa, Shift + kółko przesuwa w bok.|Ctrl + wheel zooms, Shift + wheel moves sideways.
 Rozmiar szachownicy|Checkerboard size
 Odstęp linii siatki|Grid spacing
 Widoczna przy powiększeniu od 800%.|Visible at 800% zoom and above.
@@ -1279,7 +1283,9 @@ Tymczasowa rączka|Temporary Hand tool
 Spacja|Space
 Tymczasowe Przesunięcie|Temporary Move tool
 Powiększanie kółkiem|Zoom with the wheel
-Alt + kółko|Alt + wheel
+Ctrl + kółko|Ctrl + wheel
+Przesuwanie w górę i w dół / w bok|Move up and down / sideways
+Kółko / Shift + kółko|Wheel / Shift + wheel
 Przesuń o 1 / 10 px|Move by 1 / 10 px
 Strzałki / Shift|Arrows / Shift
 Warstwa wyżej / niżej|Layer above / below
@@ -1310,6 +1316,8 @@ Obróć o 90° w prawo|Rotate 90° Right
 Obróć o 90° w lewo|Rotate 90° Left
 Anuluj (Esc)|Cancel (Esc)
 Zatwierdź (Enter)|Commit (Enter)
+Zatwierdź (Ctrl+Enter)|Commit (Ctrl+Enter)
+Zatwierdź|Commit
 Domyślne kolory pierwszego planu i tła (D)|Default Foreground and Background Colors (D)
 Przełącz kolory pierwszego planu i tła (X)|Switch Foreground and Background Colors (X)
 Ustaw kolor tła|Set Background Color

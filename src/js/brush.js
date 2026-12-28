@@ -124,9 +124,12 @@ async function brushEnd() {
 }
 function brushOverlay(kind) {
   return (g, z) => {
-    if (!App.hover || App.altDown && ['brush', 'pencil'].includes(kind)) return; const o = TO[kind], r = o.size / 2, X = App.hover.x, Y = App.hover.y, el = q => { g.beginPath(); g.ellipse(X, Y, Math.max(q, 1 / z), Math.max(q * (o.round || 100) / 100, 1 / z), -(o.angle || 0) * Math.PI / 180, 0, Math.PI * 2); };
+    if (!App.hover || App.altDown && ['brush', 'pencil'].includes(kind)) return; const src = App.altDown && !BE.active && ['clone', 'heal'].includes(kind); const o = TO[kind], r = o.size / 2, X = App.hover.x, Y = App.hover.y, el = q => { g.beginPath(); g.ellipse(X, Y, Math.max(q, 1 / z), Math.max(q * (o.round || 100) / 100, 1 / z), -(o.angle || 0) * Math.PI / 180, 0, Math.PI * 2); };
+    if (!src) {
     g.lineWidth = 1 / z; el(r); g.strokeStyle = 'rgba(0,0,0,.8)'; g.stroke(); el(Math.max(r - 1 / z, 0.5 / z)); g.strokeStyle = 'rgba(255,255,255,.9)'; g.stroke();
     if (r * z < 4) { g.beginPath(); const s = 9 / z, t = 5 / z; g.moveTo(X - s, Y); g.lineTo(X - t, Y); g.moveTo(X + t, Y); g.lineTo(X + s, Y); g.moveTo(X, Y - s); g.lineTo(X, Y - t); g.moveTo(X, Y + t); g.lineTo(X, Y + s); g.strokeStyle = '#000'; g.stroke(); }
+    drawBrushCursor(g, X, Y, r, App.tools[App.altDown && kind === 'dodge' ? 'burn' : App.altDown && kind === 'burn' ? 'dodge' : kind].icon);
+    }
     if (kind === 'eraser' || !['clone', 'heal'].includes(kind) || !cloneState.src) return; let sx = cloneState.src.x, sy = cloneState.src.y; if (cloneState.offset && (o.aligned || BE.active)) { sx = X + cloneState.offset.x; sy = Y + cloneState.offset.y; }
     const s = 6 / z; g.beginPath(); g.moveTo(sx - s, sy); g.lineTo(sx + s, sy); g.moveTo(sx, sy - s); g.lineTo(sx, sy + s); g.strokeStyle = '#fff'; g.lineWidth = 3 / z; g.stroke(); g.strokeStyle = '#000'; g.lineWidth = 1 / z; g.stroke();
   };
