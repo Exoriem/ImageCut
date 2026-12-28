@@ -1,5 +1,5 @@
 'use strict';
-/* ===== Narzędzia: definicje, paski opcji, grupy jak w Photoshopie ===== */
+/* ===== Narzędzia: definicje, paski opcji, grupy ===== */
 
 const TO_DEFAULTS = {
   move: { autoSelect: true, asGroup: false, controls: false },

@@ -118,7 +118,7 @@ async function brushEnd() {
   if (k === 'spot' || k === 'heal') {
     const m = BE.stroke; if (d.sel) { const g = m.getContext('2d'); resetCtx(g); g.globalCompositeOperation = 'destination-in'; g.drawImage(d.sel, 0, 0); }
     busy(true, 'Korygowanie…'); await nextFrame();
-    try { const base = o.sample === 'all' && k === 'spot' ? flatten(d) : T.canvas; if (k === 'heal') { const full = newCanvas(d.width, d.height); full.getContext('2d').drawImage(BE.source, -BE.srcOff.x, -BE.srcOff.y); const a = resizeAlpha(m, 0); out = healInto(T.canvas, full, a); } else { const a = resizeAlpha(m, 1); out = contentAwareFill(base, a); if (base !== T.canvas) out = lerpCanvas(T.canvas, out, a); } } finally { busy(false); }
+    try { const base = o.sample === 'all' && k === 'spot' ? flatten(d) : T.canvas; if (k === 'heal') { const full = newCanvas(d.width, d.height); full.getContext('2d').drawImage(BE.source, -BE.srcOff.x, -BE.srcOff.y); const a = resizeAlpha(m, 0); out = healInto(T.canvas, full, a); } else { const a = resizeAlpha(m, 1); out = surroundFill(base, a); if (base !== T.canvas) out = lerpCanvas(T.canvas, out, a); } } finally { busy(false); }
   }
   d.live = null; BE.source = null; BE.all = null; BE.wKey = ''; commitTarget(T, BRUSH_NAMES[k], out);
 }

@@ -15,7 +15,7 @@ const CH_BLEND = {
   subtract: (b, s) => b - s,
   divide: (b, s) => s <= 0 ? 255 : b * 255 / s,
 };
-/* Rysuje src na kontekście g w obszarze R dowolnym trybem mieszania Photoshopa */
+/* Rysuje src na kontekście g w obszarze R dowolnym trybem mieszania */
 function blendDraw(g, src, mode, alpha, R) {
   if (alpha <= 0 || R.w < 1 || R.h < 1) return;
   resetCtx(g);
@@ -310,7 +310,7 @@ function healInto(dst, patch, m) {
 }
 
 /* ---- Wypełnienie z uwzględnieniem zawartości (PatchMatch wieloskalowo) ---- */
-function contentAwareFill(src, m) {
+function surroundFill(src, m) {
   const b = alphaBounds(m, 8); if (!b) return cloneCanvas(src);
   const pad = Math.round(clamp(Math.max(b.w, b.h) * 1.2, 40, 500));
   const x0 = Math.max(0, b.x - pad), y0 = Math.max(0, b.y - pad), CW = Math.min(src.width, b.x + b.w + pad) - x0, CH = Math.min(src.height, b.y + b.h + pad) - y0;

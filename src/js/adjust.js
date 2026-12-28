@@ -108,7 +108,7 @@ const ADJ = {
         PX[0] = R; PX[1] = G; PX[2] = B;
       });
     } },
-  // tylko polecenia (niedostępne jako warstwy, tak jak w Photoshopie)
+  // tylko polecenia (niedostępne jako warstwy)
   shadowsHighlights: { name: 'Cienie/Podświetlenia', cmd: true, params: [N('s', 'Cienie', 0, 100, 35, 1, '%'), N('h', 'Podświetlenia', 0, 100, 0, 1, '%'), N('r', 'Promień', 1, 200, 30, 1, 'px'), N('c', 'Kolor', -100, 100, 20)],
     process(src, dst, v, cx) { const B = blurCanvasData(src, v.r, cx.cache).data; let i = 0; eachPx(src, dst, (r, g, b) => { const l = lum3(B[i], B[i + 1], B[i + 2]) / 255; i += 4; const u = v.s / 100 * Math.pow(1 - l, 3) * 1.6, w = v.h / 100 * Math.pow(l, 3) * 0.8, f = x => { const a = x / 255; return 255 * (a + (Math.pow(a, 0.45) - a) * Math.min(1, u) - a * a * w * 0.6); }; const L = lum3(r, g, b), n = f(L), k = L > 0.5 ? n / L : 1, sat = 1 + v.c / 100 * Math.min(1, u + w); PX[0] = n + (r * k - n) * sat; PX[1] = n + (g * k - n) * sat; PX[2] = n + (b * k - n) * sat; }); } },
   replaceColor: { name: 'Zastąp kolor', cmd: true, params: [{ key: 'c', type: 'color', label: 'Zastępowany kolor (domyślnie pierwszoplanowy)', value: () => App.fg }, N('f', 'Tolerancja', 0, 200, 40), N('h', 'Barwa', -180, 180, 0, 1, '°'), N('s', 'Nasycenie', -100, 100), N('l', 'Jasność', -100, 100)],

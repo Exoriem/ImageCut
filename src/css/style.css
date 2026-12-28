@@ -69,7 +69,7 @@ button.link { background: none; border: none; color: #fff; text-decoration: unde
 .anchor-grid button { width: 28px; height: 28px; border: 1px solid var(--bd2); background: var(--bg2); border-radius: 3px; cursor: pointer; }
 .anchor-grid button.on { background: var(--acl); }
 
-/* camera raw */
+/* korekcja zdjęcia */
 .modal-cr { width: min(1320px, calc(100vw - 40px)); height: calc(100vh - 60px); }
 .modal-cr .modal-body { flex: 1; padding: 0; overflow: hidden; }
 .cr-wrap { display: flex; height: 100%; }

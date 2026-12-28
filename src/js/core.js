@@ -12,7 +12,8 @@ const App = {
 };
 
 const DEFAULT_SETTINGS = {
-  lang: 'pl', theme: 'dark', accent: '#2f7de1', historyLimit: 50, checkerSize: 8,
+  lang: /^pl/i.test(navigator.language) ? 'pl' : 'en', // pierwsze uruchomienie: język Windows
+  theme: 'dark', accent: '#2f7de1', historyLimit: 50, checkerSize: 8,
   jpgQuality: 92, pixelGrid: true, wheel: 'scroll', rev: 1, recent: [],
   rulers: false, guides: true, grid: false, gridSize: 50, snap: true, extras: true,
   autosave: 5, panels: {},
@@ -39,7 +40,7 @@ function applyTheme() {
 let _uid = 1;
 const uid = () => _uid++;
 
-/* Kolejność i podział jak w menu trybów mieszania Photoshopa; null = separator */
+/* Kolejność i podział w menu trybów mieszania; null = separator */
 const BLEND_MODES = [
   ['source-over', 'Zwykły'], ['dissolve', 'Rozpuszczanie'], null,
   ['darken', 'Ciemniej'], ['multiply', 'Mnożenie'], ['color-burn', 'Ściemnianie koloru'], ['linear-burn', 'Ściemnianie liniowe'], ['darker-color', 'Ciemniejszy kolor'], null,

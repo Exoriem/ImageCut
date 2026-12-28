@@ -313,8 +313,8 @@ Przytrzymaj, aby zobaczyć oryginał|Hold to see the original
 Przed / Po|Before / After
 Auto|Auto
 Resetuj wszystko|Reset All
-Filtr Camera Raw|Camera Raw Filter
-Camera Raw: przetwarzanie pełnej rozdzielczości…|Camera Raw: processing at full resolution…
+Korekcja zdjęcia|Photo Correction
+Korekcja zdjęcia: przetwarzanie pełnej rozdzielczości…|Photo Correction: processing at full resolution…
 Skos i płaskorzeźba|Bevel & Emboss
 Obrys|Stroke
 Cień wewnętrzny|Inner Shadow
@@ -384,7 +384,7 @@ Dokument nie był jeszcze zapisany|The document has not been saved yet
 Przywrócić wersję z dysku? Tę operację można cofnąć.|Restore the version from disk? This can be undone.
 Przywróć|Revert
 Przywrócenie|Revert
-PSD (Photoshop, z warstwami)|PSD (Photoshop, with layers)
+PSD (z warstwami)|PSD (with layers)
 PNG (bezstratny, przezroczystość)|PNG (lossless, transparency)
 JPG (stratny, mały rozmiar)|JPG (lossy, small size)
 WEBP (nowoczesny, przezroczystość)|WEBP (modern, transparency)
@@ -1264,8 +1264,8 @@ Przywrócić domyślne ustawienia narzędzi i układ paneli?|Restore the default
 Przywrócono ustawienia domyślne|Defaults restored
 Przywraca domyślne opcje narzędzi i układ paneli.|Restores the default tool options and panel layout.
 O programie|About
-Edytor obrazów dla Windows z układem i skrótami znanymi z Photoshopa: warstwy, maski, grupy, warstwy dopasowania, style, obiekty inteligentne, tekst, kształty, ścieżki, Camera Raw i filtry. Projekty .icut zachowują wszystko; program otwiera i zapisuje też pliki PSD.|An image editor for Windows with the layout and shortcuts known from Photoshop: layers, masks, groups, adjustment layers, styles, smart objects, text, shapes, paths, Camera Raw and filters. .icut projects keep everything; the program also opens and saves PSD files.
-Zbudowano w oparciu o Electron. Niezależny projekt, niezwiązany z firmą Adobe.|Built with Electron. An independent project, not affiliated with Adobe.
+Szybki edytor obrazów dla Windows: warstwy, maski, grupy, warstwy dopasowania, style, obiekty inteligentne, tekst, kształty, ścieżki, korekcja zdjęć i filtry. Projekty .icut zachowują wszystko; program otwiera i zapisuje też pliki PSD.|A fast image editor for Windows: layers, masks, groups, adjustment layers, styles, smart objects, text, shapes, paths, photo correction and filters. .icut projects keep everything; the program also opens and saves PSD files.
+Zbudowano w oparciu o Electron.|Built with Electron.
 Narzędzia (Shift + litera przełącza w grupie)|Tools (Shift + letter cycles within a group)
 Szukaj polecenia lub skrótu|Search for a command or shortcut
 Malowanie i widok|Painting and view

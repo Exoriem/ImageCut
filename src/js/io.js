@@ -235,7 +235,7 @@ async function saveProject(d = App.cur, saveAs = false) {
   let path = d.path && /\.icut$/i.test(d.path) && !saveAs ? d.path : null;
   if (!path) {
     const base = stripExt(d.name || 'projekt');
-    path = await Dlg.save({ title: 'Zapisz projekt', defaultPath: (d.path ? dirname(d.path) + '\\' : '') + base + '.icut', filters: [{ name: 'Projekt ImageCut', extensions: ['icut'] }, { name: 'Photoshop (PSD)', extensions: ['psd'] }] });
+    path = await Dlg.save({ title: 'Zapisz projekt', defaultPath: (d.path ? dirname(d.path) + '\\' : '') + base + '.icut', filters: [{ name: 'Projekt ImageCut', extensions: ['icut'] }, { name: 'PSD', extensions: ['psd'] }] });
     if (!path) return false;
   }
   busy(true, 'Zapisywanie…');
@@ -370,7 +370,7 @@ async function encodeICO(canvas) {
   return u8;
 }
 const EXPORT_FORMATS = {
-  psd: { label: 'PSD (Photoshop, z warstwami)', ext: 'psd', alpha: true, layers: true },
+  psd: { label: 'PSD (z warstwami)', ext: 'psd', alpha: true, layers: true },
   png: { label: 'PNG (bezstratny, przezroczystość)', ext: 'png', alpha: true },
   jpg: { label: 'JPG (stratny, mały rozmiar)', ext: 'jpg', alpha: false, quality: true },
   webp: { label: 'WEBP (nowoczesny, przezroczystość)', ext: 'webp', alpha: true, quality: true },

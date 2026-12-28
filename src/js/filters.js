@@ -1,5 +1,5 @@
 'use strict';
-/* ===== Filtry, Skraplanie, Camera Raw ===== */
+/* ===== Filtry, Skraplanie, Korekcja zdjęcia ===== */
 
 /* Pas wierszy liczony przez ten wątek; [0, 1] = cały obraz */
 let BAND = [0, 1];
@@ -214,7 +214,7 @@ function openLiquify() {
   });
 }
 
-/* ===== Camera Raw ===== */
+/* ===== Korekcja zdjęcia ===== */
 const CR_PARAMS = [
   ['Balans bieli', [['temp', 'Temperatura', -100, 100], ['tint', 'Odcień', -100, 100]]],
   ['Ton', [['exp', 'Ekspozycja', -5, 5, 0.05], ['con', 'Kontrast', -100, 100], ['hi', 'Światła', -100, 100], ['sh', 'Cienie', -100, 100], ['wh', 'Biele', -100, 100], ['bl', 'Czernie', -100, 100]]],
@@ -338,7 +338,7 @@ function drawHistogram(c, img) {
   g.globalCompositeOperation = 'source-over';
 }
 
-function openCameraRaw() {
+function openPhotoCorrection() {
   const d = App.cur;
   const T = editTarget();
   if (!T) return;
@@ -400,17 +400,17 @@ function openCameraRaw() {
       h('div', { class: 'row' }, h('button', { class: 'btn small', onclick: auto }, 'Auto'), beforeBtn, h('button', { class: 'btn small', onclick: resetAll }, 'Resetuj wszystko')),
       h('div', { class: 'cr-groups' }, groups)));
   openModal({
-    title: 'Filtr Camera Raw', className: 'modal-cr',
+    title: 'Korekcja zdjęcia', className: 'modal-cr',
     content,
     buttons: [{ label: 'Anuluj' }, { label: 'OK', primary: true }],
     onClose: async ok => {
       if (!ok || crIsNeutral(P)) return;
-      busy(true, 'Camera Raw: przetwarzanie pełnej rozdzielczości…');
+      busy(true, 'Korekcja zdjęcia: przetwarzanie pełnej rozdzielczości…');
       await nextFrame();
       try {
         const bl = crBlurs(T.canvas, 1, P), sh = i => i && Pool.ok ? Pool.share(i) : i;
         const out = await jobPixels(T, ['cr', 'cr'], { P: Object.assign({}, P), big: sh(bl.big), mid: sh(bl.mid), small: sh(bl.small) });
-        commitTarget(T, 'Camera Raw', dataToCanvas(out)); App.lastFilter = { title: 'Filtr Camera Raw', run: openCameraRaw };
+        commitTarget(T, 'Korekcja zdjęcia', dataToCanvas(out)); App.lastFilter = { title: 'Korekcja zdjęcia', run: openPhotoCorrection };
       } finally { busy(false); }
     },
   });
