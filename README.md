@@ -1,30 +1,57 @@
 # ImageCut
 
-Szybki edytor obrazów dla Windows z warstwami. Autor: [Exoriem](https://github.com/Exoriem).
+A fast image editor for Windows that works with layers. Use it to crop and resize photos, correct light and color, cut out objects, retouch, add text and shapes, and combine several images into one.
 
-## Uruchomienie
+It is a single portable folder: no installer, no account, and your images stay on your computer.
 
-- Gotowa aplikacja: `dist\ImageCut-win32-x64\ImageCut.exe`. Cały folder można przenieść w dowolne miejsce.
-- Wersja deweloperska: `npm start`
-- Budowanie .exe: `npm run build` (ikona: `npm run icon`)
+## Download and run
 
-## Dla osób z Photoshopa
+1. Download `ImageCut-…-win-x64.zip` from the [latest release](https://github.com/Exoriem/ImageCut/releases/latest).
+2. Unpack it anywhere, for example to `C:\Programs\ImageCut`.
+3. Run `ImageCut.exe`.
 
-Menu (Plik, Edycja, Obraz, Warstwa, Tekst, Zaznacz, Filtr, Widok, Okno, Pomoc), pasek narzędzi z grupami, pasek opcji, panele po prawej i skróty klawiszowe są rozmieszczone tak jak w polskim Photoshopie. Pełna lista skrótów: **F1**. Ustawienia (**Ctrl+,**): polski lub angielski, pięć motywów, kolor akcentu, kółko myszy, siatka, historia i kopie zapasowe.
+Requires 64-bit Windows 10 or 11. The program is not digitally signed, so Windows may show a warning on the first start. Choose **More info → Run anyway**.
 
-## Funkcje
+## First steps
 
-- **Warstwy**: grupy, maski, maski przycinające, zaznaczanie wielu warstw, krycie i wypełnienie, 27 trybów mieszania, blokady, łączenie, wyrównywanie i rozkładanie, 9 stylów warstwy, 16 warstw dopasowania, warstwy wypełnienia, obiekty inteligentne
-- **Narzędzia**: 55 narzędzi w grupach, m.in. zaznaczanie obiektów, szybkie zaznaczanie, lassa, kadrowanie i kadrowanie w perspektywie, pędzle korygujące, łatka, stempel, pędzel historii, gumki, gradient, rozmywanie, rozjaśnianie, pióro, tekst punktowy i akapitowy, kształty, obrót widoku
-- **Przekształcanie**: skala, obrót, pochylenie, zniekształcenie, perspektywa
-- **Zaznaczenie**: Zaznacz i maskuj, zakres kolorów, temat, szybka maska, kanały alfa, ścieżki
-- **Korekty i filtry**: Camera Raw, Skraplanie, krzywe, poziomy, tablice LUT (.cube), ponad 40 filtrów, wypełnianie z uwzględnieniem zawartości
-- **Panele**: Kolor, Próbki, Gradienty, Wzorki, Właściwości, Dopasowania, Warstwy, Kanały, Ścieżki, Historia z migawkami, Ustawienia pędzla, Znak, Akapit, Nawigator, Histogram, Informacje
-- **Pliki**: PNG, JPG, WEBP, GIF, BMP, TIFF, SVG, ICO, AVIF oraz PSD; projekt `.icut` zachowuje wszystko; automatyczna kopia zapasowa niezapisanych dokumentów; „Otwórz w ImageCut” pod prawym przyciskiem myszy w Eksploratorze (włącza się w Ustawieniach, zakładka „Wydajność i pliki”)
+1. **Open an image**: drag it onto the window or press **Ctrl+O**.
+2. **Edit it**: pick a tool on the left, set its options in the bar at the top, and use the panels on the right for layers, colors and history.
+3. **Export it** with **File → Export** (**Ctrl+Alt+Shift+W**) as PNG, JPG, WEBP or another format.
+4. **Save the project** with **Ctrl+S**. An `.icut` file keeps all layers, so you can come back to the work later.
 
-## Ograniczenia
+The mouse wheel scrolls the image, **Ctrl + wheel** zooms and **Shift + wheel** moves sideways. Press **F1** for the full list of shortcuts and **Ctrl+,** for settings: English or Polish interface, themes, accent color, mouse wheel, grid, history and backups.
 
-- Projektów `.icut` zapisanych w wersji 2 nie otworzy wersja 1. Stare projekty otwierają się normalnie.
-- Zapis do PSD rasteryzuje tekst, kształty i style, a większość warstw dopasowania pomija. Do dalszej pracy używaj `.icut`.
-- Obraz jest edytowany w RGB, 8 bitów na kanał.
-- Nie ma: funkcji AI, obszarów roboczych (artboardów), operacji (makr), filtrów inteligentnych, wypaczania siatką, formatowania pojedynczych liter i plików PSB.
+## Features
+
+- **Layers**: groups, masks, clipping masks, blend modes, opacity and fill, locks, aligning and distributing, layer styles such as shadow, glow and stroke, adjustment layers, fill layers and smart objects
+- **Selections**: rectangle, ellipse, lassos, quick and object selection, color range, edge refinement, quick mask, alpha channels and paths
+- **Drawing and retouching**: brushes, erasers, gradients, clone stamp, healing tools, patch, history brush, blur, dodge and burn
+- **Text and shapes**: point and paragraph text, vector shapes and a pen tool
+- **Transforming**: crop, perspective crop, scale, rotate, skew, distort and perspective
+- **Corrections and filters**: levels, curves, color lookup tables (`.cube`), a photo correction window for light, color and detail, a warp brush, a fill that matches the surroundings and more than 40 filters
+- **Files**: opens and saves PNG, JPG, WEBP, BMP, TIFF, ICO and layered PSD files, and also opens GIF, SVG and AVIF
+- **Safety**: undo history with snapshots, and automatic backups of unsaved documents
+- **File Explorer**: an optional **Open in ImageCut** entry in the right-click menu (Settings → Performance and files)
+
+## Good to know
+
+- Saving to PSD turns text, shapes and styles into pixels and skips most adjustment layers. Use `.icut` for work you want to continue.
+- Images are edited in RGB with 8 bits per channel.
+- Projects saved in version 2 cannot be opened in version 1. Older projects open normally.
+- Not included: AI features, artboards, macros, smart filters, mesh warp, formatting of single letters and PSB files.
+
+## Build from source
+
+Requires Node.js.
+
+```powershell
+npm install
+npm start
+npm run build
+```
+
+`npm start` runs the program and `npm run build` creates it in `dist\ImageCut-win32-x64`.
+
+---
+
+Made by [Exoriem](https://github.com/Exoriem)
